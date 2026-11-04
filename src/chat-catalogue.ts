@@ -49,11 +49,15 @@ export const CHAT_ACTIVITY_EVENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The workflows whose headed root Sessions are chats a person has: the built-in workspace assistant, and the Domain
- * Agent's headed pilot. A headed root agent of any other workflow is not thereby a chat. Named as text because this
+ * The workflows whose headed root Sessions are chats a person has: the built-in workspace assistant, the Domain
+ * Agent's headed pilot, and Nidra. A headed root agent of any other workflow is not thereby a chat. Named as text because this
  * module is pure; a test holds them equal to the workflows' own names.
  */
-export const CHAT_WORKFLOW_NAMES: ReadonlySet<string> = new Set(["workspace-chat-v1", "domain-agent-activity-loop-v1"]);
+export const CHAT_WORKFLOW_NAMES: ReadonlySet<string> = new Set([
+	"workspace-chat-v1",
+	"domain-agent-activity-loop-v1",
+	"nidra-chat-v1",
+]);
 
 /**
  * The durable commands a person sends into a chat. The host sends others of its own: `quiesce` when a body idles and

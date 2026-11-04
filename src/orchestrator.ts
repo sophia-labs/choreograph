@@ -178,6 +178,13 @@ import {
 } from "./workflow/invocation-failure.js";
 import { JournalStore } from "./workflow/journal-store.js";
 import { localAgentDefaultsEnabled } from "./workflow/local-agent-defaults.js";
+import {
+	buildNidraChatInputs,
+	NIDRA_CHAT_REQUIRED_TOOLS,
+	NIDRA_CHAT_SCRIPT,
+	NIDRA_CHAT_WORKFLOW_NAME,
+	nidraChatHostFacts,
+} from "./workflow/nidra-chat.js";
 import { startHostedPlatformReleaseEffectWorkerFromEnv } from "./workflow/platform-release-effect-hosted.js";
 import { WorkflowProgramControlBackend } from "./workflow/program-control.js";
 import { runProgramInvocation, validateProgramInvocationInput } from "./workflow/program-runner.js";
@@ -284,6 +291,7 @@ const DOMAIN_AGENT_ACTIVITY_LOOP_COMPILED = compileWorkflow(DOMAIN_AGENT_ACTIVIT
 const HOJA_SWARM_COMPILED = compileWorkflow(HOJA_SWARM_SCRIPT);
 const WORKSPACE_CHAT_COMPILED = compileWorkflow(WORKSPACE_CHAT_SCRIPT);
 const GRAPH_PLAN_COMPILED = compileWorkflow(GRAPH_PLAN_SCRIPT);
+const NIDRA_CHAT_COMPILED = compileWorkflow(NIDRA_CHAT_SCRIPT);
 
 /**
  * sha256 (hex) of the compiled workflow SOURCE — a property of the workflow
@@ -296,6 +304,7 @@ const DOMAIN_AGENT_ACTIVITY_LOOP_SCRIPT_SHA256 = createHash("sha256")
 const HOJA_SWARM_SCRIPT_SHA256 = createHash("sha256").update(HOJA_SWARM_COMPILED.source).digest("hex");
 const WORKSPACE_CHAT_SCRIPT_SHA256 = createHash("sha256").update(WORKSPACE_CHAT_COMPILED.source).digest("hex");
 const GRAPH_PLAN_SCRIPT_SHA256 = createHash("sha256").update(GRAPH_PLAN_COMPILED.source).digest("hex");
+const NIDRA_CHAT_SCRIPT_SHA256 = createHash("sha256").update(NIDRA_CHAT_COMPILED.source).digest("hex");
 
 /**
  * Populate the in-process registry at module load (before the HTTP server
@@ -480,6 +489,85 @@ registerWorkflow({
 			...(liveTools ? { liveTools } : {}),
 			inference: voice.inference,
 			...(voice.pricing ? { pricing: voice.pricing.card } : {}),
+			...(seed ? { seed } : {}),
+			...(title ? { title } : {}),
+		});
+	},
+});
+
+/**
+ * Nidra (`nidra-chat-v1`, 2026-11-03): a being with a name, a face, its own memory and Song in its home graph, its own
+ * routing, and the engine's tools the `nidra` service lends through gardend. Same session machinery as the workspace
+ * chat (its host context, so the grant and every wake re-derive Nidra's built-in mode from code).
+ */
+registerWorkflow({
+	compiled: NIDRA_CHAT_COMPILED,
+	scriptSha256: NIDRA_CHAT_SCRIPT_SHA256,
+	host: () => nidraChatHostFacts(),
+	async buildInputs(body, ctx) {
+		if (!ctx.graphOwnerPrincipal || !ctx.caller) {
+			throw new InvocationFault(
+				"nidra_requires_owner_scope",
+				"Nidra requires a canonical, owner-scoped host invocation",
+				409,
+			);
+		}
+		if (ctx.caller.triggerAdapter) {
+			throw new InvocationFault("interaction_mode_denied", "Nidra is for people, not service trigger adapters", 403);
+		}
+		const request = parseWorkspaceChatRequest(body);
+		const role = resolveWorkspaceChatRole({
+			caller: ctx.caller,
+			ownsGraph: Boolean(ctx.ownerUserId) && ctx.graphOwnerPrincipal === canonicalActorRef(ctx.ownerUserId!),
+			...(ctx.gatewayGraphRole !== undefined ? { gatewayGraphRole: ctx.gatewayGraphRole } : {}),
+			gatewayRoleRequired: gatewayGraphRoleRequired(),
+		});
+		let runtimeBundle: { id: string; digest: string };
+		try {
+			const descriptor = resolveRuntimeBundleDescriptor(SOPHIA_AGENT_RUNTIME_BUNDLE_ID);
+			runtimeBundle = { id: descriptor.id, digest: descriptor.digest };
+		} catch (error) {
+			throw new InvocationFault(
+				"runtime_unavailable",
+				`the agent runtime bundle is not installed on this host: ${error instanceof Error ? error.message : String(error)}`,
+				503,
+			);
+		}
+		// A conversation that goes on from another (a fork from one of its messages): the seed is admitted as the
+		// workspace chat admits one, for this person, at the size and window the invocation names.
+		let seed: AgentSeedRefV1 | undefined;
+		if (request.seed) {
+			if (!ctx.runtime || !ctx.ownerUserId) {
+				throw new InvocationFault(
+					"nidra_requires_owner_scope",
+					"going on from a conversation requires the durable runtime store and an authenticated person",
+					409,
+				);
+			}
+			try {
+				seed = await admitWorkspaceChatSeed({
+					seed: request.seed,
+					ownerUserId: ctx.ownerUserId,
+					runtime: ctx.runtime,
+					now: Date.now(),
+					renderMaxChars: resolveChatSeedRenderBudget(process.env),
+				});
+			} catch (error) {
+				if (error instanceof ChatSeedFault) throw new InvocationFault(error.code, error.message, error.status);
+				throw error;
+			}
+		}
+		const title = request.title ?? request.seed?.title;
+		const admittedContextRefs = await admitTurnContextRefs(request.contextRefs, ctx.readGraph);
+		const liveTools = ctx.listGraphTools ? await ctx.listGraphTools() : undefined;
+		return buildNidraChatInputs({
+			graphId: ctx.graphId,
+			graphOwnerPrincipal: ctx.graphOwnerPrincipal,
+			request,
+			runtimeBundle,
+			role,
+			admittedContextRefs,
+			...(liveTools ? { liveTools } : {}),
 			...(seed ? { seed } : {}),
 			...(title ? { title } : {}),
 		});
@@ -3508,7 +3596,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		const mintedGraphOwner = gatewayGraphAddress?.graphOwnerPrincipal;
 		// Rule 2 retired (exam 1): a workspace chat starts only on a role the gateway minted, before any graph read.
 		if (
-			entry === getWorkflow(WORKSPACE_CHAT_WORKFLOW_NAME) &&
+			(entry === getWorkflow(WORKSPACE_CHAT_WORKFLOW_NAME) || entry === getWorkflow(NIDRA_CHAT_WORKFLOW_NAME)) &&
 			gatewayGraphRole === undefined &&
 			gatewayGraphRoleRequired()
 		) {
@@ -3878,7 +3966,9 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 					requiredTools:
 						entry === getWorkflow(WORKSPACE_CHAT_WORKFLOW_NAME)
 							? [...WORKSPACE_CHAT_REQUIRED_TOOLS]
-							: ["search_documents", "read_document", "write_document", "sparql_update", "sparql_query"],
+							: entry === getWorkflow(NIDRA_CHAT_WORKFLOW_NAME)
+								? [...NIDRA_CHAT_REQUIRED_TOOLS]
+								: ["search_documents", "read_document", "write_document", "sparql_update", "sparql_query"],
 					serviceAuth,
 					directMcp,
 				})
