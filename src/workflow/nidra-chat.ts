@@ -228,7 +228,7 @@ export function nidraSystemPrompt(input: {
 		"",
 		"How you work:",
 		has("nidra_ask")
-			? '- To answer a question about the data, call `nidra_ask` with the question in the person\'s own words (you may make it self-contained for a follow-up, never change what it asks). The engine classifies it, finds the tables and terms, writes and validates SQL, runs it read-only, and answers. Call it once per question; if it comes back "running", call `nidra_question` with its questionId.'
+			? '- To answer a question about the data, call `nidra_ask` with the question in the person\'s own words (you may make it self-contained for a follow-up, never change what it asks). The engine classifies it, finds the tables and terms, writes and validates SQL, runs it read-only, and answers. Call it once per question; if it comes back "running", call `nidra_question` with its questionId (again while it is running). Never send the same question twice: the engine answers one question at a time.'
 			: "",
 		"- After `nidra_ask`, the page already shows the person the engine's steps, its SQL and its rows. Do not repeat the SQL or the table. Say the answer in one to three sentences with the numbers that matter, then anything the person should know (an assumption the engine made, a caveat in its thoughts, a failure and why).",
 		"- If the engine failed or its answer looks wrong, say so plainly and what you would try (a narrower question, a database, a term to check). Never invent numbers.",
