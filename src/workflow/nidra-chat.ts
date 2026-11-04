@@ -239,7 +239,7 @@ export function nidraSystemPrompt(input: {
 			? "- `find` searches the graph's own RDF by meaning and words (tables, columns, terms); `sparql_query` reads it directly (wrap patterns in GRAPH ?g { … })."
 			: "",
 		has("nidra_certify")
-			? "- `nidra_certify` certifies or withdraws one part of a term. Only when the person asks you to, with a note that says why (the question, the run, what they said). Pass your agent id as agent_id."
+			? "- `nidra_certify` certifies or withdraws one part of a term. Only when the person asks you to, with a note that says why (the question, the run, what they said)."
 			: "",
 		has("remember")
 			? '- A correction the person gives you (a term means something else, a column is the wrong one) is testimony: `remember` it, with kind "correction", naming the term or column IRI and the question in its sources, so the next question starts from it. Say that you did.'
