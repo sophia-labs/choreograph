@@ -31,8 +31,11 @@ export type ToolChangeKind =
 	| "deleted";
 
 export interface ToolTargetV1 {
-	readonly kind: "document" | "block" | "comment" | "folder" | "artifact" | "wire";
+	/** `object`: a typed resource a lent service's tool made, named by its IRI (Nidra's questions and certifications). */
+	readonly kind: "document" | "block" | "comment" | "folder" | "artifact" | "wire" | "object";
 	readonly id: string;
+	/** An `object`'s IRI. */
+	readonly iri?: string;
 	/** The document a block or comment belongs to. */
 	readonly documentId?: string;
 	/** An artifact's media type, when the call named it (`text/html` is previewed live). */
@@ -296,7 +299,28 @@ function documentFromResult(change: ToolChangeKind, withTitle: boolean) {
 }
 
 /** Results that name what the call made or left: a new object, its title, the revision after. */
+/**
+ * Nidra's engine (the `nidra` service's tools, lent through gardend): the question a call asked, or the certification it
+ * made, named by its IRI. The answer, the SQL and the rows are that object's, in the graph; the record keeps only which.
+ */
+const NIDRA_OBJECT =
+	/^urn:nidra:(question|certification)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+function nidraObject(change: ToolChangeKind | undefined): (result: Record<string, unknown>) => ToolTargetV1[] {
+	return (result) => {
+		// The cell's answer as the body saw it: the service's structured content, or the JSON of its text.
+		const value =
+			result.structuredContent !== undefined || Array.isArray(result.content) ? mcpResultObject(result) : result;
+		const iri = typeof value.iri === "string" ? value.iri : "";
+		const match = NIDRA_OBJECT.exec(iri);
+		if (!match) return [];
+		return [{ kind: "object", id: match[2], iri, ...(change ? { change } : {}) }];
+	};
+}
+
 const FROM_RESULT: Readonly<Record<string, (result: Record<string, unknown>) => ToolTargetV1[]>> = {
+	nidra_ask: nidraObject("created"),
+	nidra_question: nidraObject(undefined),
+	nidra_certify: nidraObject("created"),
 	create_document: documentFromResult("created", true),
 	write_document: documentFromResult("edited", false),
 	delete_document: documentFromResult("deleted", true),

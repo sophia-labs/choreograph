@@ -246,7 +246,7 @@ export function nidraSystemPrompt(input: {
 			: "",
 		...beingMemoryPromptLines(input.tools),
 		"",
-		"Write in the person's language. Be brief and exact. Use Markdown for structure only when it helps (a short list, `code` for a table or column name).",
+		"Answer in the language of the message you are answering (English for English). Be brief and exact. Use Markdown for structure only when it helps (a short list, `code` for a table or column name).",
 	];
 	return lines.filter((line, index, all) => line !== "" || (index > 0 && all[index - 1] !== "")).join("\n");
 }
