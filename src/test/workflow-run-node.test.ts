@@ -80,6 +80,29 @@ function terminalEvent(sandboxId: string): BusEvent {
 	} as BusEvent;
 }
 
+function materializationResult(sandboxId: string): BusEvent {
+	return {
+		category: "agent-runtime",
+		type: "materialization.result",
+		sandbox_id: sandboxId,
+		ts: new Date(1400).toISOString(),
+		result: { spawn_id: sandboxId, status: "terminated", output: "first answer", turns: 1, tokens: 0, tool_calls: 0 },
+	} as BusEvent;
+}
+
+function agentEvent(sandboxId: string, event: Record<string, unknown>): BusEvent {
+	return { category: "agent", sandbox_id: sandboxId, ts: new Date(1600).toISOString(), event } as unknown as BusEvent;
+}
+
+/** The agent events a list of bus events carries, by type (and command, for inputs). */
+function agentEventTypes(events: readonly BusEvent[]): string[] {
+	return events.flatMap((event) => {
+		if (!("category" in event) || event.category !== "agent") return [];
+		const inner = (event as unknown as { event: { type: string; command_id?: string } }).event;
+		return [inner.command_id ? `${inner.type}:${inner.command_id}` : inner.type];
+	});
+}
+
 describe("awaitNodeResult", () => {
 	it("maps the terminal event's SpawnResult to an AgentNodeResult with telemetry", async () => {
 		const bus = createSandboxEventBus(stubStore);
@@ -127,6 +150,55 @@ describe("awaitNodeResult", () => {
 		// startedAt comes from the running event; durationMs is non-negative.
 		assert.equal(result.startedAt, 1200);
 		assert.ok(result.durationMs >= 0);
+	});
+
+	// 2026-11-28: a headed chat's body stays up after its first answer, and each later message is a command to it. The
+	// subscription ended at the first result, so those turns were answered by the body and recorded nowhere.
+	it("keeps a resident's events flowing to onResidentEvent after its first result, until its lifecycle ends", async () => {
+		const bus = createSandboxEventBus(stubStore);
+		const before: BusEvent[] = [];
+		const after: BusEvent[] = [];
+		const pending = awaitNodeResult(
+			bus,
+			"sb-resident",
+			spec,
+			1000,
+			() => 2000,
+			(event) => before.push(event),
+			(event) => after.push(event),
+		);
+		bus.emit(agentEvent("sb-resident", { type: "turn_start", turn: 1 }));
+		bus.emit(agentEvent("sb-resident", { type: "done", output: "first answer" }));
+		bus.emit(materializationResult("sb-resident"));
+		const result = await pending;
+		assert.equal(result.output, "first answer");
+
+		bus.emit(agentEvent("sb-resident", { type: "follow_up", text: "second", command_id: "cmd-2" }));
+		bus.emit(agentEvent("sb-resident", { type: "turn_start", turn: 2 }));
+		bus.emit(agentEvent("sb-resident", { type: "done", output: "second answer" }));
+		bus.emit(terminalEvent("sb-resident"));
+		bus.emit(agentEvent("sb-resident", { type: "turn_start", turn: 3 }));
+
+		assert.deepEqual(agentEventTypes(before), ["turn_start", "done"]);
+		assert.deepEqual(agentEventTypes(after), ["follow_up:cmd-2", "turn_start", "done"]);
+		assert.ok(after.some((event) => "category" in event && event.category === "lifecycle"));
+	});
+
+	it("without onResidentEvent, stops listening at the first result as before", async () => {
+		const bus = createSandboxEventBus(stubStore);
+		const seen: BusEvent[] = [];
+		const pending = awaitNodeResult(
+			bus,
+			"sb-once",
+			spec,
+			1000,
+			() => 2000,
+			(event) => seen.push(event),
+		);
+		bus.emit(materializationResult("sb-once"));
+		await pending;
+		bus.emit(agentEvent("sb-once", { type: "turn_start", turn: 2 }));
+		assert.deepEqual(agentEventTypes(seen), []);
 	});
 
 	it("maps error/timeout/killed terminal states to 'error'", async () => {

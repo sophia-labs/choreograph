@@ -95,7 +95,7 @@ import { handleChatSeedPut } from "./chat-seed-routes.js";
 import { CHAT_SESSIONS_VIEW, handleChatSessionList } from "./chat-session-routes.js";
 import { pushTierToGateway } from "./entitlements-writer.js";
 import { isExecutedDirectly } from "./entrypoint.js";
-import { createSandboxEventBus, type SandboxEventBus } from "./event-bus.js";
+import { type BusEvent, createSandboxEventBus, type SandboxEventBus } from "./event-bus.js";
 import { type EvidenceRef, EvidenceStore } from "./evidence-store.js";
 import { listFilesystems } from "./filesystems.js";
 import { type GatewayGraphAddress, gatewayRequestFacts, sessionIsOnGraph } from "./gateway-request.js";
@@ -252,7 +252,7 @@ import {
 } from "./workflow/script-hoja-swarm.js";
 import { annotateTranscriptTimestamps, canonicalTranscript } from "./workflow/session-transcript.js";
 import { startHostedSiteEffectWorkerFromEnv } from "./workflow/site-effect-hosted.js";
-import type { AgentNodeResult, NodeRunner, RunRecord } from "./workflow/types.js";
+import type { AgentNodeResult, AgentNodeSpec, NodeRunner, RunRecord } from "./workflow/types.js";
 import { mintRunUri, mintWorkflowUri } from "./workflow/vocab.js";
 import { withJournal } from "./workflow/with-journal.js";
 import {
@@ -902,6 +902,23 @@ function sendEvidence(response: ServerResponse, method: string, blob: { ref: Evi
 	response.setHeader("vary", "authorization");
 	response.setHeader("x-content-type-options", "nosniff");
 	response.end(method === "HEAD" ? undefined : blob.body);
+}
+
+/** Record one sandbox event of a workflow agent node in its Session's durable event log, as its own generation's. */
+async function mirrorWorkflowSessionEvent(
+	runtime: WorkflowRuntimeStore,
+	spec: AgentNodeSpec,
+	event: BusEvent,
+): Promise<void> {
+	if (!spec.sessionId) return;
+	const semanticEvent = mirrorAgentSessionEvent(event, spec);
+	if (!semanticEvent) return;
+	await runtime.appendAgentSessionEventForGeneration(
+		spec.sessionId,
+		spec.sandboxGeneration ?? 0,
+		spec.invocationId ?? `${spec.sessionId}:generation:${String(spec.sandboxGeneration ?? 0)}`,
+		semanticEvent,
+	);
 }
 
 async function drainLiveAgentCommands(
@@ -4296,14 +4313,15 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 								);
 							}
 						}
-						const semanticEvent = mirrorAgentSessionEvent(event, spec);
-						if (!semanticEvent) return;
-						await ctx.runtime.appendAgentSessionEventForGeneration(
-							spec.sessionId,
-							spec.sandboxGeneration ?? 0,
-							spec.invocationId ?? `${spec.sessionId}:generation:${String(spec.sandboxGeneration ?? 0)}`,
-							semanticEvent,
-						);
+						await mirrorWorkflowSessionEvent(ctx.runtime, spec, event);
+					},
+					// A headed chat's body stays up after its first answer: the turns of the commands that continue it on
+					// this materialization are recorded the same way (the mirror only: the run itself has ended).
+					onResidentEvent: async ({ spec, event }) => {
+						if ("category" in event && event.category === "execution" && event.type === "compute.cell") {
+							return;
+						}
+						await mirrorWorkflowSessionEvent(ctx.runtime, spec, event);
 					},
 				},
 				ctx.journal,

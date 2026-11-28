@@ -261,7 +261,7 @@ import {
 	type ReserveAgentSessionInferenceBudgetInput,
 	type WorkflowRuntimeStore,
 } from "./workflow/runtime-store.js";
-import type { AgentNodeResult } from "./workflow/types.js";
+import type { AgentNodeResult, AgentNodeSpec } from "./workflow/types.js";
 import {
 	builtInModeFenceForSession,
 	workspaceChatGrantTools,
@@ -1694,6 +1694,23 @@ export class SandboxSpawner {
 		return request.finally(() => {
 			this.kernelHostRequests.delete(request);
 		});
+	}
+
+	/** Record one event of a durable activation's body in its Session's event log, as that generation's. */
+	private async mirrorActivationEvent(
+		spec: AgentNodeSpec,
+		activation: { session_id: string; target_generation: number; activation_id: string },
+		event: BusEvent,
+	): Promise<void> {
+		if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
+		const semanticEvent = mirrorAgentSessionEvent(event, spec);
+		if (!semanticEvent) return;
+		await this.workflowRuntime!.appendAgentSessionEventForGeneration(
+			activation.session_id,
+			activation.target_generation,
+			activation.activation_id,
+			semanticEvent,
+		);
 	}
 
 	scheduleAgentPassivation(input: {
@@ -4840,17 +4857,9 @@ export class SandboxSpawner {
 				resolveBound(sandboxId);
 				void this.refreshAgentSessionFamily(input.fire.session_id, sandboxId);
 			},
-			onEvent: async ({ event }) => {
-				if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
-				const semanticEvent = mirrorAgentSessionEvent(event, spec);
-				if (!semanticEvent) return;
-				await this.workflowRuntime!.appendAgentSessionEventForGeneration(
-					input.fire.session_id,
-					input.fire.target_generation,
-					input.fire.activation_id,
-					semanticEvent,
-				);
-			},
+			onEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.fire, event),
+			// The body stays up after this activation's first result: later commands' turns are recorded too.
+			onResidentEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.fire, event),
 		});
 		const runner = makeRuntimeNodeRunner({
 			runtime: this.workflowRuntime,
@@ -5038,17 +5047,9 @@ export class SandboxSpawner {
 				resolveBound(sandboxId);
 				void this.refreshAgentSessionFamily(input.activation.session_id, sandboxId);
 			},
-			onEvent: async ({ event }) => {
-				if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
-				const semanticEvent = mirrorAgentSessionEvent(event, spec);
-				if (!semanticEvent) return;
-				await this.workflowRuntime!.appendAgentSessionEventForGeneration(
-					input.activation.session_id,
-					input.activation.target_generation,
-					input.activation.activation_id,
-					semanticEvent,
-				);
-			},
+			onEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.activation, event),
+			// The body stays up after this activation's first result: later commands' turns are recorded too.
+			onResidentEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.activation, event),
 		});
 		const runner = makeRuntimeNodeRunner({
 			runtime: this.workflowRuntime,
