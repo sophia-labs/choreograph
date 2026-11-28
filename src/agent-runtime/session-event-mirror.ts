@@ -2,6 +2,7 @@ import type { BusEvent } from "../event-bus.js";
 import type { AgentNodeSpec } from "../workflow/types.js";
 import type { AgentSessionEventTypeV1 } from "./session-contract.js";
 import { toolCallTargets, toolResultTargets } from "./tool-targets.js";
+import type { TurnUsageV1 } from "./turn-usage.js";
 
 export const AGENT_SESSION_SEMANTIC_EVENT_SCHEMA = "sophia.agent-session-semantic-event.v1" as const;
 
@@ -162,19 +163,19 @@ function eventMapping(
 			return {
 				type: "message.completed",
 				sourceType: source.type,
-				value: { output: source.output, ...commandOf(source) },
+				value: { output: source.output, ...commandOf(source), ...usageOf(source) },
 			};
 		case "truncated":
 			return {
 				type: "budget.exhausted",
 				sourceType: source.type,
-				value: { output: source.output, turns: source.turns, ...commandOf(source) },
+				value: { output: source.output, turns: source.turns, ...commandOf(source), ...usageOf(source) },
 			};
 		case "error":
 			return {
 				type: "turn.failed",
 				sourceType: source.type,
-				value: { message: source.message, ...commandOf(source) },
+				value: { message: source.message, ...commandOf(source), ...usageOf(source) },
 			};
 		case "prime_event": {
 			if (source.name === "rlm_child_update") {
@@ -195,6 +196,11 @@ function eventMapping(
  */
 function commandOf(source: { command_id?: string }): { commandId?: string } {
 	return source.command_id ? { commandId: source.command_id } : {};
+}
+
+/** What the answer's model calls used (`turn-usage.ts`), when the host measured them. */
+function usageOf(source: { usage?: TurnUsageV1 }): { usage?: TurnUsageV1 } {
+	return source.usage ? { usage: source.usage } : {};
 }
 
 function semanticObjects(spec: AgentNodeSpec): Record<string, unknown> {

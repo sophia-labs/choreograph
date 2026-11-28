@@ -112,6 +112,7 @@ import { SittingWatch, sittingWallClockWords } from "./agent-runtime/sitting-wat
 import { toolFailureLogLine } from "./agent-runtime/tool-error-summary.js";
 import { type DeletionReceiptV1, deletionReceipts } from "./agent-runtime/tool-targets.js";
 import { admitTurnContextRefs, turnTextForModel } from "./agent-runtime/turn-context.js";
+import { TurnUsageMeter } from "./agent-runtime/turn-usage.js";
 import { canonicalDigest, canonicalJson } from "./agent-subject/canonical-json.js";
 import type { HostedAuthContext } from "./auth.js";
 import {
@@ -347,6 +348,8 @@ export interface MnemosyneRequestOptions {
 
 interface ActiveSandbox {
 	record: SandboxRecord;
+	/** The model calls settled since this body's last answer (`turn-usage.ts`). */
+	turnUsage?: TurnUsageMeter;
 	process: ChildProcess;
 	cgroupPath?: string;
 	timeout?: ReturnType<typeof setTimeout>;
@@ -3404,13 +3407,12 @@ export class SandboxSpawner {
 			}
 			return;
 		}
-		this.handleWorkerEvent(
-			sandboxId,
-			withPersonTurnText(primeWorkerEventToSandboxEvent(message, request), active),
-			active,
-			monitorSpan,
-			onHeartbeat,
-		);
+		let event = primeWorkerEventToSandboxEvent(message, request);
+		if (event.type === "done" || event.type === "error" || event.type === "truncated") {
+			// An answer (or a failed or cut-off turn) carries what its model calls used since the previous one.
+			event = { ...event, usage: (active.turnUsage ??= new TurnUsageMeter()).take() };
+		}
+		this.handleWorkerEvent(sandboxId, withPersonTurnText(event, active), active, monitorSpan, onHeartbeat);
 	}
 
 	private async enqueueGoalHandoff<T>(active: ActiveSandbox, work: () => Promise<T>): Promise<T> {
@@ -4332,6 +4334,13 @@ export class SandboxSpawner {
 								},
 							);
 							terminalCommitted = true;
+							if (settled.applied) {
+								(active.turnUsage ??= new TurnUsageMeter()).add({
+									inputTokens: settlement.billingEvent.inputTokens,
+									outputTokens: settlement.billingEvent.outputTokens,
+									costUsdMicros: settlement.usage.costUsdMicros,
+								});
+							}
 							void this.wakeAgentSessionFamilyProjection();
 							const budgetViolation =
 								settled.exhaustedDimensions.length === 0

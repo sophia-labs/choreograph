@@ -8,6 +8,7 @@ import type { AgentEmbodimentV1, RuntimeOverlayRole } from "./agent-runtime/evol
 import type { MeaningfulObjectRefV1 } from "./agent-runtime/meaningful-object.js";
 import type { AgentOntologyBindingV1 } from "./agent-runtime/ontology-binding.js";
 import type { AgentRuntimeBindingV2 } from "./agent-runtime/profile.js";
+import type { TurnUsageV1 } from "./agent-runtime/turn-usage.js";
 import type { AgentSeedRefV1 } from "./chat-seed.js";
 
 export const RUNTIME_OVERLAY_MATERIALIZATION_SCHEMA = "sophia.runtime-overlay-materialization.v1" as const;
@@ -207,9 +208,9 @@ export type SandboxEvent =
 	| { type: "tool_result"; gate: string; result: string; is_error: boolean; cell_ref?: string }
 	| { type: "steer"; text: string; command_id?: string; client_id?: string }
 	| { type: "turn_end"; turn: number; command_id?: string }
-	| { type: "done"; output: string; command_id?: string }
-	| { type: "truncated"; output: string; turns: number; command_id?: string }
-	| { type: "error"; message: string; command_id?: string }
+	| { type: "done"; output: string; command_id?: string; usage?: TurnUsageV1 }
+	| { type: "truncated"; output: string; turns: number; command_id?: string; usage?: TurnUsageV1 }
+	| { type: "error"; message: string; command_id?: string; usage?: TurnUsageV1 }
 	| PrimeSemanticEvent;
 
 export interface PrimeSemanticEvent {

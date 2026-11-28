@@ -119,6 +119,9 @@ describe("Agent Session semantic event mirror", () => {
 		// The invocation's own first message is no command: its events carry no commandId at all.
 		assert.equal("commandId" in value({ type: "done", output: "first" }), false);
 		assert.equal("commandId" in value({ type: "turn_start", turn: 1 }), false);
+		const usage = { inputTokens: 1200, outputTokens: 300, costUsdMicros: 450, calls: 2 };
+		assert.deepEqual(value({ type: "done", output: "yes", command_id: "cmd-2", usage }).usage, usage);
+		assert.deepEqual(value({ type: "error", message: "no", usage }).usage, usage);
 	});
 
 	it("rejects an opaque Prime child lifecycle snapshot rather than reclassifying it", () => {

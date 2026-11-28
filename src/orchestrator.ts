@@ -211,6 +211,7 @@ import { projectJournalEvent, RunTelemetryEmitter, type TelemetryEvent } from ".
 import {
 	parseMaybeJson,
 	projectAgentSession,
+	projectAgentSessionBudget,
 	projectAgentSessionControlMutation,
 	projectAgentSessionDocumentBackend,
 	projectAgentSessionDocumentOp,
@@ -3372,6 +3373,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			documentChangeId: documentBackend.changeId,
 			documentOps: documentOps.map(projectAgentSessionDocumentOp),
 			events: events.map(projectAgentSessionEvent),
+			budget: projectAgentSessionBudget(await ctx.runtime.readAgentSessionBudgetSnapshot(sessionId)),
 		});
 		return;
 	}

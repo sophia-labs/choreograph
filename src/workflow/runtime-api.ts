@@ -10,6 +10,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ChatSessionFactsV1 } from "../chat-catalogue.js";
 import type {
+	AgentSessionBudgetSnapshot,
+	AgentSessionBudgetVectorV1,
 	AgentSessionControlMutationResult,
 	AgentSessionDocumentOp,
 	AgentSessionEvent,
@@ -179,6 +181,31 @@ export function projectAgentSession(
 			objectRef: meaningfulObjects.agentSession,
 		},
 		...(chat ? { chat } : {}),
+	};
+}
+
+/**
+ * A Session's budget account as a caller reads it: what it may spend in all, what it has spent and holds reserved, and
+ * what remains, per dimension (turns are model calls; tokens, cost in USD micros, wall time, artifact bytes). The
+ * account is the Session's whole life, every generation, so a chat edge can keep a per-thread budget against it.
+ */
+export function projectAgentSessionBudget(snapshot: AgentSessionBudgetSnapshot | null): {
+	readonly limit: AgentSessionBudgetVectorV1;
+	readonly spent: AgentSessionBudgetVectorV1;
+	readonly reserved: AgentSessionBudgetVectorV1;
+	readonly remaining: AgentSessionBudgetVectorV1;
+	readonly exhausted: boolean;
+	readonly revision: number;
+} | null {
+	if (!snapshot) return null;
+	const { account } = snapshot;
+	return {
+		limit: account.limit,
+		spent: account.spent,
+		reserved: account.reserved,
+		remaining: snapshot.available,
+		exhausted: account.exhausted,
+		revision: account.revision,
 	};
 }
 
