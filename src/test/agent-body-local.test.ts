@@ -167,6 +167,108 @@ describe("the pi agent body under a local-native orchestrator", { concurrency: f
 		assert.match(String(failed?.payload?.output), /without calling submit\(\)/);
 	});
 
+	// 2026-11-28: a headed session continued by commands. The body answered each one, but the host recorded the turns of
+	// none after the first (only `command.completed`), a steer to an idle session ended in no answer at all, and two
+	// messages that reached the body together raced their checkpoints, so the second failed.
+	it(
+		"answers every message to a headed session, one after another and two at once, with an event per answer",
+		{ timeout: 120_000 },
+		async () => {
+			const name = "body-e2e-headed";
+			// Seven model calls in all: the Session's budget counts every call of its life against maxTurns.
+			const source = workflowSource(name, "mock:text", ', interactionMode: "headed", maxTurns: 12');
+			const response = await fetch(`${base}/api/workflows/run`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					workflow_name: name,
+					workflow_source: source,
+					workflow_args: { question: "message 1" },
+					graph_id: "body-e2e",
+					graph_owner: "user:owner",
+				}),
+			});
+			const started = (await response.json()) as { runId?: string };
+			assert.equal(response.status, 202, JSON.stringify(started));
+			const get = async <T>(path: string): Promise<T> =>
+				(await (await fetch(`${base}${path}`, { headers })).json()) as T;
+			const post = async (path: string, body: unknown) => {
+				const answer = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+				return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+			};
+			let sessionId = "";
+			for (let attempt = 0; attempt < 120 && !sessionId; attempt += 1) {
+				const agents = await get<{ agents?: Array<{ sessionId: string }> }>(
+					`/api/workflows/runs/${started.runId}/agents`,
+				);
+				sessionId = agents.agents?.[0]?.sessionId ?? "";
+				if (!sessionId) await sleep(250);
+			}
+			assert.ok(sessionId, log.slice(-3000));
+			type SessionEvent = { seq: number; type: string; payload?: { value?: { output?: string } } };
+			const events = () => get<SessionEvent[]>(`/api/agent-sessions/${sessionId}/events?since=0`);
+			const answersAfter = async (seq: number) =>
+				(await events()).filter((event) => event.seq > seq && event.type === "message.completed");
+			const settle = async (commandIds: readonly string[]) => {
+				for (let attempt = 0; attempt < 160; attempt += 1) {
+					const { commands } = await get<{
+						commands: Array<{ command_id: string; state: string; error: string | null }>;
+					}>(`/api/agent-sessions/${sessionId}/commands`);
+					const mine = commands.filter((command) => commandIds.includes(command.command_id));
+					if (
+						mine.length === commandIds.length &&
+						mine.every((command) => ["completed", "failed"].includes(command.state))
+					) {
+						await sleep(300);
+						return mine;
+					}
+					await sleep(250);
+				}
+				throw new Error(`commands ${commandIds.join(", ")} never settled:\n${log.slice(-3000)}`);
+			};
+			for (let attempt = 0; attempt < 120 && (await answersAfter(0)).length === 0; attempt += 1) await sleep(250);
+			assert.equal((await answersAfter(0)).length, 1, "the first message is answered");
+			const claim = await post(`/api/agent-sessions/${sessionId}/driver`, { clientId: "client-a" });
+			assert.equal(claim.status, 200, JSON.stringify(claim.body));
+			const send = (n: number, commandName: string) =>
+				post(`/api/agent-sessions/${sessionId}/commands`, {
+					clientId: "client-a",
+					commandId: `cmd-${String(n)}`,
+					idempotencyKey: `cmd-${String(n)}`,
+					name: commandName,
+					payload: { text: `message ${String(n)}` },
+				});
+
+			for (const [n, commandName] of [
+				[2, "follow_up"],
+				[3, "prompt"],
+				[4, "steer"],
+			] as const) {
+				const before = Math.max(0, ...(await events()).map((event) => event.seq));
+				const sent = await send(n, commandName);
+				assert.equal(sent.status, 202, JSON.stringify(sent.body));
+				const [settled] = await settle([`cmd-${String(n)}`]);
+				assert.equal(settled?.state, "completed", `${commandName}: ${String(settled?.error)}`);
+				const answers = await answersAfter(before);
+				assert.equal(answers.length, 1, `${commandName} is answered once, in the session's events`);
+				assert.equal(answers[0]?.payload?.value?.output, "Mock sandbox text response.");
+			}
+
+			const before = Math.max(0, ...(await events()).map((event) => event.seq));
+			assert.equal((await send(5, "follow_up")).status, 202);
+			assert.equal((await send(6, "prompt")).status, 202);
+			const settled = await settle(["cmd-5", "cmd-6"]);
+			assert.deepEqual(
+				settled.map((command) => [command.command_id, command.state, command.error]),
+				[
+					["cmd-5", "completed", null],
+					["cmd-6", "completed", null],
+				],
+			);
+			assert.equal((await answersAfter(before)).length, 2, "both messages sent together are answered");
+		},
+	);
+
 	it("attests the body it runs: the binding pins the digest of the body's own files", () => {
 		const digest = digestLocalAgentRuntime(BODY_ENTRY);
 		assert.equal(digest, digestAgentBodyArtifact(BODY_ROOT));

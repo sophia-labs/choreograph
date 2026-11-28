@@ -144,21 +144,23 @@ export async function runBody(
 			bridge.onSteer((command) => {
 				const completesActivation = initialCommandPending;
 				if (completesActivation) initialCommandPending = false;
-				void steer(live, command)
-					.then(async () => {
-						bridge.emitEvent({
-							name: "input.steer",
-							payload: { text: command.payload.text },
-							...(command.commandId ? { commandId: command.commandId } : {}),
-							causationId: command.messageId,
-						});
-						if (completesActivation) {
+				bridge.emitEvent({
+					name: "input.steer",
+					payload: { text: command.payload.text },
+					...(command.commandId ? { commandId: command.commandId } : {}),
+					causationId: command.messageId,
+				});
+				void steer(live, command, surface)
+					.then(async (startedRun) => {
+						// A steer to an idle session is a message: it starts a run, and that run ends in an answer the host
+						// records, as a prompt's does. One into a running turn is absorbed by it, and that turn answers.
+						if (completesActivation || startedRun) {
 							await live.waitForIdle();
 							const completion = classify(spawnRequest, surface.terminal, counters, live);
 							bridge.emitEvent(completion.event);
 							const result = spawnResult(spawnRequest, live, bridge, counters, surface, completion);
 							bridge.emitCommandResult(command, { status: "completed", result });
-							bridge.emitResult(result);
+							if (completesActivation) bridge.emitResult(result);
 							return;
 						}
 						bridge.emitCommandResult(command, { status: "completed" });
@@ -301,13 +303,16 @@ function attestation(request: AgentSpawnRequest): string {
 	].join("\n");
 }
 
-async function steer(session: AgentSession, command: SteerCommand): Promise<void> {
+/** Steer the session. Resolves true when the steer started a run (nothing was running), false when it joined one. */
+async function steer(session: AgentSession, command: SteerCommand, surface: HostToolSurface): Promise<boolean> {
 	// A steer while nothing runs starts a run with it (the host's steer of an idle session is a prompt).
 	if (session.isIdle) {
+		surface.beginCommand();
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
-		return;
+		return true;
 	}
 	await session.steer(command.payload.text, undefined, { source: "extension" });
+	return false;
 }
 
 async function residentCommand(
@@ -344,7 +349,9 @@ async function residentCommand(
 		...(command.commandId ? { commandId: command.commandId } : {}),
 		causationId: command.messageId,
 	});
-	if (command.name === "input.prompt" || session.isIdle) {
+	// A run already going (a steer started one) takes the message as its follow-up: pi refuses a prompt into a running
+	// turn ("Agent is already processing. Specify streamingBehavior..."), and would fail the person's message with it.
+	if (session.isIdle) {
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
 	} else {
 		await session.followUp(command.payload.text, undefined, { source: "extension" });
