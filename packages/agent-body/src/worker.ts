@@ -40,6 +40,8 @@ interface Counters {
 	truncated: boolean;
 	/** Set at the cap's abort until the run ends: the one turn pi opens after it, which never reaches the model. */
 	afterCap?: boolean;
+	/** The command whose message the current run answers; absent for the invocation's own first message. */
+	commandId?: string;
 }
 
 interface Completion {
@@ -150,14 +152,14 @@ export async function runBody(
 					...(command.commandId ? { commandId: command.commandId } : {}),
 					causationId: command.messageId,
 				});
-				void steer(live, command, surface)
+				void steer(live, command, surface, counters)
 					.then(async (startedRun) => {
 						// A steer to an idle session is a message: it starts a run, and that run ends in an answer the host
 						// records, as a prompt's does. One into a running turn is absorbed by it, and that turn answers.
 						if (completesActivation || startedRun) {
 							await live.waitForIdle();
 							const completion = classify(spawnRequest, surface.terminal, counters, live);
-							bridge.emitEvent(completion.event);
+							bridge.emitEvent(answering(completion.event, counters));
 							const result = spawnResult(spawnRequest, live, bridge, counters, surface, completion);
 							bridge.emitCommandResult(command, { status: "completed", result });
 							if (completesActivation) bridge.emitResult(result);
@@ -304,10 +306,16 @@ function attestation(request: AgentSpawnRequest): string {
 }
 
 /** Steer the session. Resolves true when the steer started a run (nothing was running), false when it joined one. */
-async function steer(session: AgentSession, command: SteerCommand, surface: HostToolSurface): Promise<boolean> {
+async function steer(
+	session: AgentSession,
+	command: SteerCommand,
+	surface: HostToolSurface,
+	counters: Counters,
+): Promise<boolean> {
 	// A steer while nothing runs starts a run with it (the host's steer of an idle session is a prompt).
 	if (session.isIdle) {
 		surface.beginCommand();
+		counters.commandId = command.commandId;
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
 		return true;
 	}
@@ -343,6 +351,7 @@ async function residentCommand(
 		});
 	}
 	surface.beginCommand();
+	counters.commandId = command.commandId;
 	bridge.emitEvent({
 		name: command.name,
 		payload: { text: command.payload.text },
@@ -358,8 +367,16 @@ async function residentCommand(
 	}
 	await session.waitForIdle();
 	const completion = classify(request, surface.terminal, counters, session);
-	bridge.emitEvent(completion.event);
+	bridge.emitEvent(answering(completion.event, counters));
 	return spawnResult(request, session, bridge, counters, surface, completion);
+}
+
+/** A turn's event, naming the command whose message the turn answers (when one asked for it). */
+function answering<Event extends { name: string; payload: unknown }>(
+	event: Event,
+	counters: Pick<Counters, "commandId">,
+): Event & { commandId?: string } {
+	return counters.commandId ? { ...event, commandId: counters.commandId } : event;
 }
 
 function isGoalCommand(
@@ -381,7 +398,7 @@ export function reportEvent(
 		// (2026-10-21, a clerk at turn 24 of 24).
 		case "turn_start":
 			if (counters.afterCap) return;
-			bridge.emitEvent({ name: "turn.started", payload: { turn: counters.turns + 1 } });
+			bridge.emitEvent(answering({ name: "turn.started", payload: { turn: counters.turns + 1 } }, counters));
 			return;
 		case "turn_end":
 			if (counters.afterCap) {
@@ -389,7 +406,7 @@ export function reportEvent(
 				return;
 			}
 			counters.turns += 1;
-			bridge.emitEvent({ name: "turn.completed", payload: { turn: counters.turns } });
+			bridge.emitEvent(answering({ name: "turn.completed", payload: { turn: counters.turns } }, counters));
 			if (counters.turns >= request.runtime_binding.constraints.maxTurns) {
 				counters.truncated = true;
 				counters.afterCap = true;

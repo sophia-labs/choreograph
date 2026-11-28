@@ -205,7 +205,11 @@ describe("the pi agent body under a local-native orchestrator", { concurrency: f
 				if (!sessionId) await sleep(250);
 			}
 			assert.ok(sessionId, log.slice(-3000));
-			type SessionEvent = { seq: number; type: string; payload?: { value?: { output?: string } } };
+			type SessionEvent = {
+				seq: number;
+				type: string;
+				payload?: { value?: { output?: string; commandId?: string } };
+			};
 			const events = () => get<SessionEvent[]>(`/api/agent-sessions/${sessionId}/events?since=0`);
 			const answersAfter = async (seq: number) =>
 				(await events()).filter((event) => event.seq > seq && event.type === "message.completed");
@@ -252,6 +256,7 @@ describe("the pi agent body under a local-native orchestrator", { concurrency: f
 				const answers = await answersAfter(before);
 				assert.equal(answers.length, 1, `${commandName} is answered once, in the session's events`);
 				assert.equal(answers[0]?.payload?.value?.output, "Mock sandbox text response.");
+				assert.equal(answers[0]?.payload?.value?.commandId, `cmd-${String(n)}`, "the answer names its command");
 			}
 
 			const before = Math.max(0, ...(await events()).map((event) => event.seq));
@@ -265,7 +270,13 @@ describe("the pi agent body under a local-native orchestrator", { concurrency: f
 					["cmd-6", "completed", null],
 				],
 			);
-			assert.equal((await answersAfter(before)).length, 2, "both messages sent together are answered");
+			const both = await answersAfter(before);
+			assert.equal(both.length, 2, "both messages sent together are answered");
+			assert.deepEqual(
+				both.map((event) => event.payload?.value?.commandId).sort(),
+				["cmd-5", "cmd-6"],
+				"each answer names the command that asked for it",
+			);
 		},
 	);
 

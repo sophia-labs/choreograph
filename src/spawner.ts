@@ -8179,6 +8179,11 @@ function isToolErrorResult(result: unknown): boolean {
 	return result !== null && typeof result === "object" && (result as { isError?: unknown }).isError === true;
 }
 
+/** The command a turn's event answers, when a command asked for it (the invocation's own first turn has none). */
+function commandOf(message: PrimeWorkerEventV1): { command_id?: string } {
+	return message.commandId ? { command_id: message.commandId } : {};
+}
+
 function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: AgentSpawnRequest): SandboxEvent {
 	const payload = message.payload as Record<string, unknown>;
 	switch (message.name) {
@@ -8194,15 +8199,15 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 				...(typeof payload.clientId === "string" ? { client_id: payload.clientId } : {}),
 			};
 		case "turn.started":
-			return { type: "turn_start", turn: Number(payload.turn) };
+			return { type: "turn_start", turn: Number(payload.turn), ...commandOf(message) };
 		case "turn.completed":
-			return { type: "turn_end", turn: Number(payload.turn) };
+			return { type: "turn_end", turn: Number(payload.turn), ...commandOf(message) };
 		case "turn.failed":
-			return { type: "error", message: String(payload.message) };
+			return { type: "error", message: String(payload.message), ...commandOf(message) };
 		case "message.delta":
 			return { type: "text", content: String(payload.delta) };
 		case "message.completed":
-			return { type: "done", output: String(payload.output) };
+			return { type: "done", output: String(payload.output), ...commandOf(message) };
 		case "reasoning.delta":
 			return { type: "thinking", content: String(payload.delta) };
 		case "tool.started":
@@ -8224,7 +8229,12 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 				...(typeof payload.cellRef === "string" ? { cell_ref: payload.cellRef } : {}),
 			};
 		case "budget.exhausted":
-			return { type: "truncated", output: String(payload.output), turns: Number(payload.turns) };
+			return {
+				type: "truncated",
+				output: String(payload.output),
+				turns: Number(payload.turns),
+				...commandOf(message),
+			};
 		case "goal.updated":
 		case "compaction.started":
 		case "compaction.completed":

@@ -108,6 +108,19 @@ describe("Agent Session semantic event mirror", () => {
 		);
 	});
 
+	it("names the command a turn answers on its turn, answer and failure events, and nothing for a turn no command asked for", () => {
+		const value = (event: Record<string, unknown>) =>
+			mirrorAgentSessionEvent(agentEvent(event), spec)?.payload.value as Record<string, unknown>;
+		assert.equal(value({ type: "turn_start", turn: 2, command_id: "cmd-2" }).commandId, "cmd-2");
+		assert.equal(value({ type: "turn_end", turn: 2, command_id: "cmd-2" }).commandId, "cmd-2");
+		assert.equal(value({ type: "done", output: "yes", command_id: "cmd-2" }).commandId, "cmd-2");
+		assert.equal(value({ type: "error", message: "no", command_id: "cmd-3" }).commandId, "cmd-3");
+		assert.equal(value({ type: "truncated", output: "", turns: 4, command_id: "cmd-4" }).commandId, "cmd-4");
+		// The invocation's own first message is no command: its events carry no commandId at all.
+		assert.equal("commandId" in value({ type: "done", output: "first" }), false);
+		assert.equal("commandId" in value({ type: "turn_start", turn: 1 }), false);
+	});
+
 	it("rejects an opaque Prime child lifecycle snapshot rather than reclassifying it", () => {
 		assert.throws(
 			() =>

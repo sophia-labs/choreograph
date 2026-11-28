@@ -200,16 +200,16 @@ export type SandboxEvent =
 	| { type: "headed_ready" }
 	| { type: "prompt"; text: string; command_id: string }
 	| { type: "follow_up"; text: string; command_id: string }
-	| { type: "turn_start"; turn: number }
+	| { type: "turn_start"; turn: number; command_id?: string }
 	| { type: "text"; content: string }
 	| { type: "thinking"; content: string }
 	| { type: "tool_call"; gate: string; args: Record<string, unknown> }
 	| { type: "tool_result"; gate: string; result: string; is_error: boolean; cell_ref?: string }
 	| { type: "steer"; text: string; command_id?: string; client_id?: string }
-	| { type: "turn_end"; turn: number }
-	| { type: "done"; output: string }
-	| { type: "truncated"; output: string; turns: number }
-	| { type: "error"; message: string }
+	| { type: "turn_end"; turn: number; command_id?: string }
+	| { type: "done"; output: string; command_id?: string }
+	| { type: "truncated"; output: string; turns: number; command_id?: string }
+	| { type: "error"; message: string; command_id?: string }
 	| PrimeSemanticEvent;
 
 export interface PrimeSemanticEvent {

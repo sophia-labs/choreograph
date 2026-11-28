@@ -119,9 +119,9 @@ function eventMapping(
 				value: { text: source.text, commandId: source.command_id },
 			};
 		case "turn_start":
-			return { type: "turn.started", sourceType: source.type, value: { turn: source.turn } };
+			return { type: "turn.started", sourceType: source.type, value: { turn: source.turn, ...commandOf(source) } };
 		case "turn_end":
-			return { type: "turn.completed", sourceType: source.type, value: { turn: source.turn } };
+			return { type: "turn.completed", sourceType: source.type, value: { turn: source.turn, ...commandOf(source) } };
 		case "text":
 			return { type: "message.delta", sourceType: source.type, value: { delta: source.content } };
 		case "thinking":
@@ -159,15 +159,23 @@ function eventMapping(
 				},
 			};
 		case "done":
-			return { type: "message.completed", sourceType: source.type, value: { output: source.output } };
+			return {
+				type: "message.completed",
+				sourceType: source.type,
+				value: { output: source.output, ...commandOf(source) },
+			};
 		case "truncated":
 			return {
 				type: "budget.exhausted",
 				sourceType: source.type,
-				value: { output: source.output, turns: source.turns },
+				value: { output: source.output, turns: source.turns, ...commandOf(source) },
 			};
 		case "error":
-			return { type: "turn.failed", sourceType: source.type, value: { message: source.message } };
+			return {
+				type: "turn.failed",
+				sourceType: source.type,
+				value: { message: source.message, ...commandOf(source) },
+			};
 		case "prime_event": {
 			if (source.name === "rlm_child_update") {
 				throw new AgentSessionEventMirrorFault(
@@ -179,6 +187,14 @@ function eventMapping(
 			return { type, sourceType: `prime.${source.name}`, value: source.payload };
 		}
 	}
+}
+
+/**
+ * The command a turn answers, as `commandId` on its turn, answer and failure events, so a caller attributes each answer to
+ * the message that asked for it rather than by order. Absent for a turn no command asked for: the invocation's first.
+ */
+function commandOf(source: { command_id?: string }): { commandId?: string } {
+	return source.command_id ? { commandId: source.command_id } : {};
 }
 
 function semanticObjects(spec: AgentNodeSpec): Record<string, unknown> {
