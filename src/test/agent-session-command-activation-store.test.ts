@@ -259,6 +259,34 @@ describe("durable passivated Agent Session command activation", () => {
 		});
 	});
 
+	// 2026-11-28: a Session whose first body faulted for good accepted every later message, and none was ever answered.
+	it("refuses a message to a Session whose body ended for good, with the reason", async () => {
+		await withTwoStores(async (first) => {
+			const sessionId = await seedResidentPrime(first, "ended", { passivated: false });
+			await first.raw(
+				`UPDATE agent_materializations
+				    SET state = 'faulted', fault_kind = 'worker_exit', recoverable = 0, updated_at = 12
+				  WHERE session_id = ? AND generation = 0`,
+				[sessionId],
+			);
+			const refused = await first.submitAgentSessionCommand(sessionId, {
+				commandId: "command-after-fault",
+				idempotencyKey: "command-after-fault",
+				name: "follow_up",
+				payload: { text: "Is anyone there?" },
+				clientId: "client-ended",
+				now: 13,
+			});
+			assert.equal(refused?.accepted, false);
+			assert.equal(refused?.record.state, "rejected");
+			assert.equal(
+				refused?.record.error,
+				"session_ended: agent session ended: its body faulted (worker_exit) and cannot recover",
+			);
+			assert.equal(await first.readNextAgentSessionCommandActivationDueAt(14), null);
+		});
+	});
+
 	it("tombstones an unbound wake before any body when required capability authority is absent", async () => {
 		await withTwoStores(async (first) => {
 			const now = Date.now();

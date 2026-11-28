@@ -10530,8 +10530,17 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			if (!Number.isSafeInteger(targetGeneration) || targetGeneration < 0) {
 				throw new AgentSessionCommandConflictError("target generation must be a non-negative safe integer");
 			}
-			if (requireDriver && driverLease && driverLease.holder !== clientId) {
-				const reason = `agent session is driven by ${driverLease.holder}`;
+			// A message to a Session whose body ended for good (an unrecoverable fault, a cancellation) would sit queued
+			// for ever: no generation will ever take it. Refuse it, with the reason (2026-11-28, a chat whose first body
+			// faulted accepted every later message and answered none).
+			const ended = endedAgentSessionReason(latest);
+			const refusal =
+				requireDriver && driverLease && driverLease.holder !== clientId
+					? { code: "not_driver", reason: `agent session is driven by ${driverLease.holder}` }
+					: ended && (input.name === "prompt" || input.name === "follow_up" || input.name === "steer")
+						? { code: "session_ended", reason: ended }
+						: undefined;
+			if (refusal) {
 				const record = await insertRejectedAgentSessionCommandTx(tx, sessionId, document, control, {
 					...input,
 					commandId,
@@ -10539,10 +10548,9 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 					clientId,
 					commandDigest,
 					targetGeneration,
-					reason,
-					code: "not_driver",
+					...refusal,
 				});
-				return { record, duplicate: false as const, driver: driverLease.holder, accepted: false };
+				return { record, duplicate: false as const, driver: driverLease?.holder ?? null, accepted: false };
 			}
 			if (requireDriver && !driverLease) {
 				driverLease = makeDriverLease(clientId, input.now, input.now, null);
@@ -18752,6 +18760,17 @@ async function appendAgentSessionEventTx(
 		command_id: event.commandId ?? null,
 		payload: event.payload,
 	};
+}
+
+/** Why no generation of this Session will ever run again, or undefined while one may. */
+function endedAgentSessionReason(latest: AgentMaterializationRecord | undefined): string | undefined {
+	if (!latest) return undefined;
+	if (latest.state === "faulted" && latest.recoverable !== true) {
+		return `agent session ended: its body faulted (${latest.fault_kind ?? "unknown"}) and cannot recover`;
+	}
+	if (latest.state === "cancelled") return "agent session ended: it was cancelled";
+	if (latest.state === "authority_revoked") return "agent session ended: its authority was revoked";
+	return undefined;
 }
 
 async function insertRejectedAgentSessionCommandTx(
