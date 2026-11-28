@@ -17,6 +17,7 @@ import { ZERO_USAGE } from "../wire-protocol.js";
 import { projectAgentSessionBudget } from "../workflow/runtime-api.js";
 import { WorkflowRuntimeStore } from "../workflow/runtime-store.js";
 import type { AgentNodeSpec } from "../workflow/types.js";
+import { DEFAULT_WORKSPACE_CHAT_MODEL } from "../workflow/workspace-chat.js";
 import { makeTestAgentSemanticBinding } from "./agent-semantic-fixture.js";
 
 describe("Agent Session inference host", { concurrency: false }, () => {
@@ -117,7 +118,10 @@ describe("Agent Session inference host", { concurrency: false }, () => {
 	it("puts each answer's model usage on its message.completed and keeps the Session's account readable", async () => {
 		await withHarness(
 			async ({ runtime, spawner }) => {
-				const session = await seedRunningRoot(runtime, { suffix: "turn-usage", model: "google/gemini-2.5-flash" });
+				const session = await seedRunningRoot(runtime, {
+					suffix: "turn-usage",
+					model: DEFAULT_WORKSPACE_CHAT_MODEL,
+				});
 				const active = activeFor(session);
 				const responses: Record<string, unknown>[] = [];
 				await hostInference(spawner, session, active, responseChild(responses), "req-usage-1");
