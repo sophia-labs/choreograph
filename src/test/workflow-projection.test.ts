@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { assertAgentSparql, mintStandaloneAgentId } from "../agent-subject/agent-ontology.js";
+import { emitWorkflowAgentArtifactsBestEffort } from "../orchestrator.js";
+import type { GraphWriter } from "../workflow/graph-writer.js";
 import { JournalStore } from "../workflow/journal-store.js";
 import {
 	foldOwnerGraphRunsToAgentSessionProjection,
@@ -233,6 +235,66 @@ describe("foldRunToProvenance", () => {
 		assert.ok(!sparql.includes("#voice"), "run-fold subjects must stay URN-space, not fragment subjects");
 		assert.ok(!sparql.includes("wf:"), "agt: run fold must not mint wf: triples");
 		journal.close();
+	});
+
+	// The ENGINE seat's claim (2026-11-28): with Emporium ingest, the wf↔agt binding edges are redundant with the
+	// session projection's agt:realizedBy, so a consented local run need not write them by sparql_update.
+	it("the session projection's agt:realizedBy pairs exactly the subjects every wf:boundToAgent edge does", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-pairs");
+		const { sparql } = await foldRunToAgentBindings(journal, "wfr-pairs");
+		const bindings = [...sparql.matchAll(/<([^>]+)> wf:boundToAgent <([^>]+)> \./g)]
+			.map((match) => `${match[2]} <- ${match[1]}`)
+			.sort();
+		const { request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-pairs", { limit: 10 });
+		const records = (request.payload as { records: Array<{ localId: string; realizedBy?: string }> }).records;
+		const realized = records
+			.filter((record) => typeof record.realizedBy === "string")
+			.map((record) => `${record.localId} <- ${record.realizedBy}`)
+			.sort();
+		assert.equal(bindings.length, 4);
+		assert.deepEqual(realized, bindings);
+	});
+
+	it("files no sparql_update for its agent records in Emporium mode, and both folds in direct mode", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-modes");
+		const updates: string[] = [];
+		const graph = {
+			async sparqlUpdate(_graphId: string, sparql: string) {
+				updates.push(sparql);
+			},
+		} as unknown as GraphWriter;
+		const quiet = console.error;
+		console.error = () => {};
+		try {
+			await emitWorkflowAgentArtifactsBestEffort({
+				journal,
+				graph,
+				graphId: "g1",
+				runId: "wfr-modes",
+				// Nothing listens here: the ingest fails, non-fatally, and no write falls back to sparql_update.
+				emporiumIngestUrl: "http://127.0.0.1:9",
+				serviceAuth: undefined,
+			});
+			assert.deepEqual(updates, []);
+			await emitWorkflowAgentArtifactsBestEffort({
+				journal,
+				graph,
+				graphId: "g1",
+				runId: "wfr-modes",
+				serviceAuth: undefined,
+			});
+		} finally {
+			console.error = quiet;
+		}
+		assert.equal(updates.length, 2);
+		assert.match(updates[0]!, /a agt:Session/);
+		assert.match(updates[1]!, /wf:boundToAgent/);
 	});
 
 	it("foldRunToAgentBindings emits wf:boundToAgent edges as a separate binding artifact", async () => {

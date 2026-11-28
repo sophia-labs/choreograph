@@ -5382,7 +5382,7 @@ function dynamicWorkflowSourceEnabled(): boolean {
 	return process.env.WORKFLOW_DYNAMIC_SOURCE === "1";
 }
 
-async function emitWorkflowAgentArtifactsBestEffort(args: {
+export async function emitWorkflowAgentArtifactsBestEffort(args: {
 	journal: JournalStore;
 	graph: GraphWriter;
 	graphId: string;
@@ -5439,7 +5439,13 @@ async function emitWorkflowAgentArtifactsBestEffort(args: {
 
 	try {
 		const { sparql } = await foldRunToAgentBindings(journal, runId, opts);
-		await graph.sparqlUpdate(graphId, sparql);
+		// The wf↔agt binding edges (wf:Run wf:boundToAgent agt:Run, wf:AgentRun wf:boundToAgent agt:Turn) pair exactly
+		// the subjects the session projection already joins with its required agt:realizedBy (wf-agent-session-
+		// projection: "inverse reading of wf:Run wf:boundToAgent agt:Run"), and wf-agent-binding says to emit one
+		// direction only. In Emporium mode the projection is that direction; the fold still runs as the tripwire.
+		if (!emporiumIngestUrl) {
+			await graph.sparqlUpdate(graphId, sparql);
+		}
 	} catch (err) {
 		console.error(
 			`[workflow] WS-7 wf↔agt binding emit failed for ${runId}: ${err instanceof Error ? err.message : String(err)}`,
