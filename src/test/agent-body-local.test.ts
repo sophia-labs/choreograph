@@ -280,6 +280,75 @@ describe("the pi agent body under a local-native orchestrator", { concurrency: f
 		},
 	);
 
+	it("settles a message whose turn failed as failed, with the turn's words", { timeout: 120_000 }, async () => {
+		const name = "body-e2e-headed-refused";
+		// A model whose every call fails: each message's turn fails, and says so.
+		const source = workflowSource(name, "mock:f5_failure", ', interactionMode: "headed", maxTurns: 12');
+		const response = await fetch(`${base}/api/workflows/run`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				workflow_name: name,
+				workflow_source: source,
+				workflow_args: { question: "message 1" },
+				graph_id: "body-e2e",
+				graph_owner: "user:owner",
+			}),
+		});
+		const started = (await response.json()) as { runId?: string };
+		assert.equal(response.status, 202, JSON.stringify(started));
+		const get = async <T>(path: string): Promise<T> =>
+			(await (await fetch(`${base}${path}`, { headers })).json()) as T;
+		let sessionId = "";
+		for (let attempt = 0; attempt < 120 && !sessionId; attempt += 1) {
+			const agents = await get<{ agents?: Array<{ sessionId: string }> }>(
+				`/api/workflows/runs/${started.runId}/agents`,
+			);
+			sessionId = agents.agents?.[0]?.sessionId ?? "";
+			if (!sessionId) await sleep(250);
+		}
+		assert.ok(sessionId, log.slice(-3000));
+		type SessionEvent = { type: string; payload?: { value?: { commandId?: string; message?: string } } };
+		const events = () => get<SessionEvent[]>(`/api/agent-sessions/${sessionId}/events?since=0`);
+		for (let attempt = 0; attempt < 120; attempt += 1) {
+			if ((await events()).some((event) => event.type === "turn.failed")) break;
+			await sleep(250);
+		}
+		const sent = await fetch(`${base}/api/agent-sessions/${sessionId}/commands`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				clientId: "client-a",
+				commandId: "cmd-over",
+				idempotencyKey: "cmd-over",
+				name: "follow_up",
+				payload: { text: "message 2" },
+			}),
+		});
+		assert.equal(sent.status, 202);
+		let settled: { state: string; error: string | null } | undefined;
+		for (let attempt = 0; attempt < 160; attempt += 1) {
+			const { commands } = await get<{
+				commands: Array<{ command_id: string; state: string; error: string | null }>;
+			}>(`/api/agent-sessions/${sessionId}/commands`);
+			settled = commands.find((command) => command.command_id === "cmd-over");
+			if (settled && ["completed", "failed"].includes(settled.state)) break;
+			await sleep(250);
+		}
+		assert.equal(settled?.state, "failed", log.slice(-2000));
+		assert.ok(settled?.error?.trim(), "the command says why");
+		assert.doesNotMatch(String(settled?.error), /budget/, "it is the turn's failure, not a result refusal");
+		const failed = (await events()).find(
+			(event) => event.type === "turn.failed" && event.payload?.value?.commandId === "cmd-over",
+		);
+		assert.equal(failed?.payload?.value?.message, settled?.error);
+		assert.equal(
+			failed?.payload?.value?.commandId,
+			"cmd-over",
+			JSON.stringify((await events()).map((e) => [e.type, e.payload?.value])),
+		);
+	});
+
 	it("attests the body it runs: the binding pins the digest of the body's own files", () => {
 		const digest = digestLocalAgentRuntime(BODY_ENTRY);
 		assert.equal(digest, digestAgentBodyArtifact(BODY_ROOT));

@@ -3990,6 +3990,14 @@ export class SandboxSpawner {
 				error = creditRefusal.message;
 			}
 		}
+		const turnFailure =
+			result && "status" in result && result.status === "error" ? (result as AgentSpawnResult) : undefined;
+		if (status === "completed" && turnFailure) {
+			// The body answered with a failed turn (a refused or failed model call, a missing submit()): the person's
+			// message was not answered. Settle it failed, with the turn's own words (a credit refusal kept its own above).
+			status = "failed";
+			error = turnFailure.output?.trim() || "the turn failed";
+		}
 		await this.workflowRuntime.completeAgentSessionCommand(message.commandId, request.generation, {
 			status,
 			...(result ? { result } : {}),
