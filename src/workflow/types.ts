@@ -15,6 +15,7 @@ import type { AgentCheckpointCommitV2 } from "../agent-runtime/memory.js";
 import type { AgentOntologyBindingV1 } from "../agent-runtime/ontology-binding.js";
 import type { AgentRuntimeBindingV2, AgentRuntimeBundleRefV1, AgentRuntimeKind } from "../agent-runtime/profile.js";
 import type { PrimeRuntimeStateV2 } from "../agent-runtime/result-validation.js";
+import type { SessionThreadSpecV1 } from "../agent-runtime/session-thread.js";
 import type { RateCardV1 } from "../billing-rate-card.js";
 import type { BrowserEngine } from "../browser-service/types.js";
 import type { AgentSeedRefV1 } from "../chat-seed.js";
@@ -85,6 +86,11 @@ export interface AgentNodeSpec {
 	 * first durable `input.prompt` command becomes this materialization's result.
 	 */
 	awaitInitialCommand?: true;
+	/**
+	 * A chat thread's opening message (`session-thread.ts`), stamped by the host on the thread's first headed node: the
+	 * command whose turn this first message is, who said it and the thread messages around it, and the thread's budget.
+	 */
+	sessionThread?: SessionThreadSpecV1;
 	/** Attempt/run-grain id for one execution of a node session. */
 	invocationId?: string;
 	/** Node label — wf:label, and (slugged) the agentRun URI suffix. */

@@ -40,8 +40,13 @@ interface Counters {
 	truncated: boolean;
 	/** Set at the cap's abort until the run ends: the one turn pi opens after it, which never reaches the model. */
 	afterCap?: boolean;
-	/** The command whose message the current run answers; absent for the invocation's own first message. */
+	/**
+	 * The command whose message the current run answers; for the invocation's own first message, the thread's opening
+	 * command when the host names one (`initial_command_id`), else absent.
+	 */
 	commandId?: string;
+	/** Where the current message's model output begins in the transcript: its tokens are counted from here. */
+	messageStart: number;
 }
 
 interface Completion {
@@ -136,7 +141,7 @@ export async function runBody(
 			onError: (error) => log(`extension ${error.extensionPath} failed on ${error.event}: ${String(error.error)}`),
 		});
 
-		const counters: Counters = { turns: 0, toolCalls: 0, truncated: false };
+		const counters: Counters = { turns: 0, toolCalls: 0, truncated: false, messageStart: session.messages.length };
 		const live = session;
 		const spawnRequest = request;
 		unsubscribers.push(live.subscribe((event) => reportEvent(event, spawnRequest, counters, bridge, live)));
@@ -212,10 +217,11 @@ export async function runBody(
 			unsubscribers.push(subscribeCommands());
 		} else {
 			surface.beginCommand();
+			beginMessage(counters, live, request.initial_command_id);
 			await live.prompt(request.intent, { expandPromptTemplates: false, source: "extension" });
 			await live.waitForIdle();
 			const completion = classify(request, surface.terminal, counters, live);
-			bridge.emitEvent(completion.event);
+			bridge.emitEvent(answering(completion.event, counters));
 			bridge.emitResult(spawnResult(request, live, bridge, counters, surface, completion));
 			unsubscribers.push(subscribeCommands());
 		}
@@ -315,7 +321,7 @@ async function steer(
 	// A steer while nothing runs starts a run with it (the host's steer of an idle session is a prompt).
 	if (session.isIdle) {
 		surface.beginCommand();
-		counters.commandId = command.commandId;
+		beginMessage(counters, session, command.commandId);
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
 		return true;
 	}
@@ -351,7 +357,7 @@ async function residentCommand(
 		});
 	}
 	surface.beginCommand();
-	counters.commandId = command.commandId;
+	beginMessage(counters, session, command.commandId);
 	bridge.emitEvent({
 		name: command.name,
 		payload: { text: command.payload.text },
@@ -369,6 +375,22 @@ async function residentCommand(
 	const completion = classify(request, surface.terminal, counters, session);
 	bridge.emitEvent(answering(completion.event, counters));
 	return spawnResult(request, session, bridge, counters, surface, completion);
+}
+
+/**
+ * A message begins: its turns are counted from one and its tokens from here, so the per-message turn limit
+ * (`maxTurns`) bounds each message and a long conversation never trips it (the thread's own budget bounds the whole).
+ */
+function beginMessage(
+	counters: Counters,
+	session: Pick<AgentSession, "messages">,
+	commandId: string | undefined,
+): void {
+	counters.turns = 0;
+	counters.truncated = false;
+	counters.afterCap = false;
+	counters.commandId = commandId;
+	counters.messageStart = session.messages.length;
 }
 
 /** A turn's event, naming the command whose message the turn answers (when one asked for it). */
@@ -516,7 +538,7 @@ function spawnResult(
 		output: completion.output,
 		turns: counters.turns,
 		messages: JSON.parse(JSON.stringify(messages)),
-		tokens: tokenTotal(messages),
+		tokens: tokenTotal(session.messages.slice(counters.messageStart)),
 		tool_calls: counters.toolCalls,
 		...(surface.terminal.structuredOutput === undefined
 			? {}

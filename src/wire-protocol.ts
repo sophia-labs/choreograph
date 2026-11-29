@@ -89,6 +89,8 @@ export interface AgentSpawnRequest {
 	intent: string;
 	/** Wait for an exact durable prompt command instead of inventing an initial turn. */
 	await_initial_command?: true;
+	/** The command the invocation's own first message answers (a chat thread's opening message): its turn events name it. */
+	initial_command_id?: string;
 	messages?: unknown[];
 	system_prompt?: string;
 	/** Sealed I-authority receipt/capsule; Prime must derive its system prompt and skills only from this value. */
@@ -402,6 +404,8 @@ export interface AgentWorkerConfig {
 	restore_state?: unknown;
 	/** Thread the durable-command-first startup mode to the Prime host request. */
 	await_initial_command?: true;
+	/** The command the first message answers, when a chat thread opened the session with it. */
+	initial_command_id?: string;
 	runtime_binding?: AgentRuntimeBindingV2;
 	runtime_binding_digest?: string;
 	agent_ontology?: AgentOntologyBindingV1;

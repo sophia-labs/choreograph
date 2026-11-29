@@ -19,6 +19,7 @@ import {
 } from "../agent-runtime/content-authority-runtime.js";
 import { validateAgentOntologyBinding } from "../agent-runtime/ontology-binding.js";
 import { type AgentRuntimeBindingV2, validateResolvedAgentRuntimeBinding } from "../agent-runtime/profile.js";
+import { renderSessionThreadTurn } from "../agent-runtime/session-thread.js";
 import { sittingTurnCapWords } from "../agent-runtime/sitting-watch.js";
 import { turnTextForModel } from "../agent-runtime/turn-context.js";
 import { authMethodLabel, type HostedAuthContext } from "../auth.js";
@@ -103,7 +104,12 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 		}
 		// What the person has open is the model's to read, never the Session's prompt (D5): the first message carries
 		// the note, `spec.prompt` (the transcript, the title, the sandbox's intent) keeps the person's words.
-		const modelPrompt = turnTextForModel(spec.prompt, spec.contextRefs);
+		// A chat thread's opening message reaches the model with who said it and the thread messages around it
+		// (`session-thread.ts`); the transcript keeps the words alone, as for every later message.
+		const modelPrompt = turnTextForModel(
+			renderSessionThreadTurn(spec.prompt, spec.sessionThread?.turn),
+			spec.contextRefs,
+		);
 		const baseWorkerConfig: AgentWorkerConfig = {
 			mode: "agent",
 			intent: modelPrompt,
@@ -115,6 +121,7 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 			depth: spec.depth ?? 0,
 			restore_state: spec.restoreState,
 			await_initial_command: spec.awaitInitialCommand,
+			...(spec.sessionThread ? { initial_command_id: spec.sessionThread.openingCommandId } : {}),
 			runtime_binding: semantic.runtime,
 			runtime_binding_digest: semantic.runtimeDigest,
 			agent_ontology: semantic.ontology,

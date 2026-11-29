@@ -108,6 +108,7 @@ import {
 } from "./agent-runtime/result-validation.js";
 import { parseRlmHostError, type RlmHostError } from "./agent-runtime/rlm-control-contract.js";
 import { AGENT_SESSION_SEMANTIC_EVENT_SCHEMA, mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
+import { renderSessionThreadTurn, sessionThreadTurnOfPayload } from "./agent-runtime/session-thread.js";
 import { SittingWatch, sittingWallClockWords } from "./agent-runtime/sitting-watch.js";
 import { toolFailureLogLine } from "./agent-runtime/tool-error-summary.js";
 import { type DeletionReceiptV1, deletionReceipts } from "./agent-runtime/tool-targets.js";
@@ -1426,6 +1427,7 @@ export class SandboxSpawner {
 			request.await_initial_command === true &&
 			(command.name === "prompt" ||
 				command.name === "follow_up" ||
+				command.name === "chime" ||
 				command.name === "steer" ||
 				isPrimeGoalCommandName(command.name)) &&
 			active.materializationResultCommandId === undefined
@@ -2335,6 +2337,7 @@ export class SandboxSpawner {
 				...(invocationId === undefined ? {} : { invocation_id: invocationId }),
 				intent,
 				await_initial_command: request.await_initial_command ?? config.await_initial_command,
+				...(config.initial_command_id ? { initial_command_id: config.initial_command_id } : {}),
 				messages,
 				system_prompt: resolvedSystemPrompt,
 				...(contentAuthority ? { verified_execution_capsule: contentAuthority } : {}),
@@ -3981,7 +3984,13 @@ export class SandboxSpawner {
 			error = cause instanceof Error ? cause.message : String(cause);
 		}
 		const creditRefusal = active.creditRefusal;
-		if (creditRefusal && (command.name === "prompt" || command.name === "follow_up" || command.name === "steer")) {
+		if (
+			creditRefusal &&
+			(command.name === "prompt" ||
+				command.name === "follow_up" ||
+				command.name === "chime" ||
+				command.name === "steer")
+		) {
 			// A refused model call ended this command's turn quietly, so the worker reports "completed" with an
 			// empty answer. The person's message was NOT answered: settle it as failed, with the coded reason.
 			active.creditRefusal = undefined;
@@ -8131,13 +8140,19 @@ function workerCommandPayload(
 	admittedContextRefs: readonly string[],
 ): Record<string, unknown> {
 	const payload = command.payload as Record<string, unknown>;
-	if ((command.name !== "prompt" && command.name !== "follow_up") || !Object.hasOwn(payload, "contextRefs")) {
-		return payload;
-	}
-	const { contextRefs: _sent, ...rest } = payload;
+	if (command.name !== "prompt" && command.name !== "follow_up" && command.name !== "chime") return payload;
+	// A chat thread's message carries who said it and the thread messages around it beside its text
+	// (`session-thread.ts`); the model reads them rendered, the transcript the words alone. A chime is always tagged.
+	const threadTurn = sessionThreadTurnOfPayload(
+		payload,
+		command.client_id,
+		command.name === "chime" ? "chime" : "prompt",
+	);
+	if (!Object.hasOwn(payload, "contextRefs") && !threadTurn) return payload;
+	const { contextRefs: _sent, speaker: _speaker, context: _context, eventId: _eventId, ...rest } = payload;
 	const text = String(payload.text);
 	// Only refs the session's graph answered for the person are named (`admitCommandContextRefs`), never the sent list.
-	const modelText = turnTextForModel(text, admittedContextRefs);
+	const modelText = turnTextForModel(renderSessionThreadTurn(text, threadTurn), admittedContextRefs);
 	if (modelText !== text) {
 		active.personTurnTexts ??= new Map();
 		active.personTurnTexts.set(command.command_id, text);
@@ -8169,10 +8184,12 @@ function bridgeCommandName(
 		case "prompt":
 			return "input.prompt";
 		case "follow_up":
+		case "chime":
 			return "input.follow_up";
 		case "steer":
 			return "input.steer";
 		case "abort":
+		case "cancel":
 			return "input.abort";
 		case "quiesce":
 			return "runtime.quiesce";

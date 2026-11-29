@@ -61,6 +61,7 @@ import {
 	validateResolvedAgentRuntimeBinding,
 } from "../agent-runtime/profile.js";
 import type { AgentSessionCommandNameV1, AgentSessionScheduleSpecV1 } from "../agent-runtime/session-contract.js";
+import { sessionThreadAccountLimit } from "../agent-runtime/session-thread.js";
 import { staticPricingVersion } from "../billing-pricing.js";
 import {
 	parseRateCard,
@@ -878,7 +879,16 @@ export interface AgentSessionDriverLease {
 
 export type AgentSessionCommandName = Extract<
 	AgentSessionCommandNameV1,
-	"prompt" | "follow_up" | "steer" | "abort" | "quiesce" | "goal.get" | "goal.create" | "goal.complete"
+	| "prompt"
+	| "follow_up"
+	| "chime"
+	| "cancel"
+	| "steer"
+	| "abort"
+	| "quiesce"
+	| "goal.get"
+	| "goal.create"
+	| "goal.complete"
 >;
 export type AgentSessionCommandState = "queued" | "delivered" | "completed" | "failed" | "cancelled" | "rejected";
 
@@ -2217,6 +2227,48 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 					delivered_at        INTEGER,
 					completed_at        INTEGER,
 					UNIQUE(session_id, idempotency_key)
+				)`,
+				// A chat thread as one Session (docs/agent-session-contract.md): (graph, agent, thread key) names at most one
+				// Session at a time; 'starting' while the creating invocation has not produced it yet.
+				`CREATE TABLE IF NOT EXISTS agent_session_threads (
+					graph_owner_principal TEXT NOT NULL,
+					graph_id             TEXT NOT NULL,
+					agent_key            TEXT NOT NULL,
+					thread_key           TEXT NOT NULL,
+					owner_user_id        TEXT NOT NULL,
+					state                TEXT NOT NULL CHECK (state IN ('starting', 'bound')),
+					session_id           TEXT,
+					previous_session_id  TEXT,
+					run_id               TEXT,
+					driver_client_id     TEXT NOT NULL,
+					opening_command_id   TEXT NOT NULL,
+					budget_json          TEXT,
+					agent_json           TEXT,
+					mode_json            TEXT,
+					claim_expires_at     INTEGER,
+					created_at           INTEGER NOT NULL,
+					updated_at           INTEGER NOT NULL,
+					PRIMARY KEY (graph_owner_principal, graph_id, agent_key, thread_key)
+				)`,
+				`CREATE TABLE IF NOT EXISTS agent_session_thread_commands (
+					graph_owner_principal TEXT NOT NULL,
+					graph_id             TEXT NOT NULL,
+					agent_key            TEXT NOT NULL,
+					thread_key           TEXT NOT NULL,
+					command_id           TEXT NOT NULL,
+					session_id           TEXT,
+					digest               TEXT NOT NULL,
+					kind                 TEXT NOT NULL CHECK (kind IN ('prompt', 'chime')),
+					opening              INTEGER NOT NULL CHECK (opening IN (0, 1)),
+					created_at           INTEGER NOT NULL,
+					PRIMARY KEY (graph_owner_principal, graph_id, agent_key, thread_key, command_id)
+				)`,
+				// A Session whose budget account was opened from a thread's budget, not from its runtime binding: the limit
+				// every later check of the account expects.
+				`CREATE TABLE IF NOT EXISTS agent_session_budget_overrides (
+					session_id  TEXT PRIMARY KEY,
+					limit_json  TEXT NOT NULL,
+					created_at  INTEGER NOT NULL
 				)`,
 				`CREATE TABLE IF NOT EXISTS agent_session_goal_projections (
 					session_id          TEXT PRIMARY KEY,
@@ -4151,7 +4203,7 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 				await requireAgentSessionBudgetAccountTx(
 					tx,
 					existing.session_id,
-					budgetVectorFromConstraints(semantic.runtime.constraints),
+					await sessionBudgetLimitTx(tx, existing.session_id, semantic.runtime.constraints),
 				);
 				const status = existing.status === "completed" ? existing.status : "queued";
 				const document = {
@@ -4277,12 +4329,22 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 				ts: input.now,
 				payload: { ...eventPayload, documentRevision: documentOp.rev, documentChangeId: documentOp.change_id },
 			});
-			await openAgentSessionBudgetAccountTx(
-				tx,
-				input.sessionId,
-				budgetVectorFromConstraints(semantic.runtime.constraints),
-				input.now,
-			);
+			// A chat thread's Session opens its account from the thread's budget, capped by its binding
+			// (`sessionThreadAccountLimit`); every later check of the account expects that limit.
+			const threadBudget = input.spec.sessionThread?.budget;
+			const threadLimit = threadBudget
+				? sessionThreadAccountLimit(semantic.runtime.constraints, threadBudget)
+				: undefined;
+			const limit = threadLimit
+				? validateAgentSessionBudgetVector({ ...threadLimit }, "thread budget")
+				: budgetVectorFromConstraints(semantic.runtime.constraints);
+			if (threadLimit) {
+				await tx.execute({
+					sql: "INSERT INTO agent_session_budget_overrides (session_id, limit_json, created_at) VALUES (?, ?, ?)",
+					args: [input.sessionId, canonicalJson(limit), input.now],
+				});
+			}
+			await openAgentSessionBudgetAccountTx(tx, input.sessionId, limit, input.now);
 			const record = await readAgentSessionTx(tx, input.sessionId);
 			if (!record) {
 				throw new Error(`beginAgentSession: failed to read ${input.sessionId}`);
@@ -6384,7 +6446,7 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			const parentAccount = await requireAgentSessionBudgetAccountTx(
 				tx,
 				parentSessionId,
-				budgetVectorFromConstraints(parentSemantic.runtime.constraints),
+				await sessionBudgetLimitTx(tx, parentSessionId, parentSemantic.runtime.constraints),
 			);
 			const childBudgetVector = budgetVectorFromChildSlice(semantic.budget);
 			const insufficientDimensions = budgetDimensionsExceedingAvailable(parentAccount, childBudgetVector);
@@ -9023,6 +9085,255 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 		return { projectionRevision, root, children };
 	}
 
+	// ── Chat threads (docs/agent-session-contract.md, section 3) ────────────
+
+	async readSessionThread(key: SessionThreadKey): Promise<SessionThreadRecord | null> {
+		const result = await this.read({
+			sql: `SELECT * FROM agent_session_threads
+			       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?`,
+			args: sessionThreadKeyArgs(key),
+		});
+		return result.rows[0] ? rowToSessionThread(result.rows[0]) : null;
+	}
+
+	async readSessionThreadCommand(
+		key: SessionThreadKey,
+		commandId: string,
+	): Promise<SessionThreadCommandRecord | null> {
+		const result = await this.read({
+			sql: `SELECT * FROM agent_session_thread_commands
+			       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ? AND command_id = ?`,
+			args: [...sessionThreadKeyArgs(key), commandId],
+		});
+		return result.rows[0] ? rowToSessionThreadCommand(result.rows[0]) : null;
+	}
+
+	/**
+	 * Take the thread's start for one creating command: a thread with no row, or the row last seen at
+	 * `expectedUpdatedAt` (bound to an ended Session, or a start whose claim expired). False when another caller moved
+	 * it first. The creating command is recorded with it, its Session to be bound when the invocation produces one.
+	 */
+	async claimSessionThreadStart(
+		key: SessionThreadKey,
+		input: {
+			readonly ownerUserId: string;
+			readonly clientId: string;
+			readonly commandId: string;
+			readonly digest: string;
+			readonly kind: "prompt" | "chime";
+			readonly budget?: unknown;
+			readonly expectedUpdatedAt: number | null;
+			readonly now: number;
+			readonly leaseMs: number;
+		},
+	): Promise<boolean> {
+		return this.tx(async (tx) => {
+			const current = await tx.execute({
+				sql: `SELECT * FROM agent_session_threads
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?`,
+				args: sessionThreadKeyArgs(key),
+			});
+			const row = current.rows[0] ? rowToSessionThread(current.rows[0]) : null;
+			if ((row?.updated_at ?? null) !== input.expectedUpdatedAt) return false;
+			// Strictly later than what it replaces, so a second claim against the same view loses.
+			const now = row ? Math.max(input.now, row.updated_at + 1) : input.now;
+			const known = await tx.execute({
+				sql: `SELECT 1 FROM agent_session_thread_commands
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ? AND command_id = ?`,
+				args: [...sessionThreadKeyArgs(key), input.commandId],
+			});
+			if (known.rows[0]) return false;
+			const budgetJson = input.budget === undefined ? null : canonicalJson(input.budget);
+			if (row) {
+				await tx.execute({
+					sql: `UPDATE agent_session_threads
+					         SET state = 'starting', previous_session_id = COALESCE(session_id, previous_session_id),
+					             session_id = NULL, run_id = NULL, owner_user_id = ?, driver_client_id = ?,
+					             opening_command_id = ?, budget_json = ?, agent_json = NULL, mode_json = NULL,
+					             claim_expires_at = ?, updated_at = ?
+					       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?`,
+					args: [
+						input.ownerUserId,
+						input.clientId,
+						input.commandId,
+						budgetJson,
+						now + input.leaseMs,
+						now,
+						...sessionThreadKeyArgs(key),
+					],
+				});
+			} else {
+				await tx.execute({
+					sql: `INSERT INTO agent_session_threads
+					        (graph_owner_principal, graph_id, agent_key, thread_key, owner_user_id, state, driver_client_id,
+					         opening_command_id, budget_json, claim_expires_at, created_at, updated_at)
+					      VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?)`,
+					args: [
+						...sessionThreadKeyArgs(key),
+						input.ownerUserId,
+						input.clientId,
+						input.commandId,
+						budgetJson,
+						now + input.leaseMs,
+						now,
+						now,
+					],
+				});
+			}
+			await tx.execute({
+				sql: `INSERT INTO agent_session_thread_commands
+				        (graph_owner_principal, graph_id, agent_key, thread_key, command_id, session_id, digest, kind, opening,
+				         created_at)
+				      VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, ?)`,
+				args: [...sessionThreadKeyArgs(key), input.commandId, input.digest, input.kind, now],
+			});
+			return true;
+		}, "CAS");
+	}
+
+	/** The creating invocation produced its Session: the thread and its opening command name it from now on. */
+	async bindSessionThread(
+		key: SessionThreadKey,
+		input: {
+			readonly commandId: string;
+			readonly sessionId: string;
+			readonly runId: string;
+			readonly agent: unknown;
+			readonly mode: unknown;
+			readonly now: number;
+		},
+	): Promise<void> {
+		await this.tx(async (tx) => {
+			await tx.execute({
+				sql: `UPDATE agent_session_threads
+				         SET state = 'bound', session_id = ?, run_id = ?, agent_json = ?, mode_json = ?, claim_expires_at = NULL,
+				             updated_at = MAX(updated_at + 1, ?)
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?
+				         AND state = 'starting' AND opening_command_id = ?`,
+				args: [
+					input.sessionId,
+					input.runId,
+					canonicalJson(input.agent ?? null),
+					canonicalJson(input.mode ?? null),
+					input.now,
+					...sessionThreadKeyArgs(key),
+					input.commandId,
+				],
+			});
+			await tx.execute({
+				sql: `UPDATE agent_session_thread_commands SET session_id = ?
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ? AND command_id = ?`,
+				args: [input.sessionId, ...sessionThreadKeyArgs(key), input.commandId],
+			});
+		}, "CAS");
+	}
+
+	/** The creating invocation failed: forget its command, and put the thread back as it was (or remove it). */
+	async abandonSessionThreadStart(key: SessionThreadKey, commandId: string, now: number): Promise<void> {
+		await this.tx(async (tx) => {
+			await tx.execute({
+				sql: `DELETE FROM agent_session_thread_commands
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ? AND command_id = ?
+				         AND opening = 1 AND session_id IS NULL`,
+				args: [...sessionThreadKeyArgs(key), commandId],
+			});
+			await tx.execute({
+				sql: `DELETE FROM agent_session_threads
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?
+				         AND state = 'starting' AND opening_command_id = ? AND previous_session_id IS NULL`,
+				args: [...sessionThreadKeyArgs(key), commandId],
+			});
+			await tx.execute({
+				sql: `UPDATE agent_session_threads
+				         SET state = 'bound', session_id = previous_session_id, claim_expires_at = NULL,
+				             updated_at = MAX(updated_at + 1, ?)
+				       WHERE graph_owner_principal = ? AND graph_id = ? AND agent_key = ? AND thread_key = ?
+				         AND state = 'starting' AND opening_command_id = ?`,
+				args: [now, ...sessionThreadKeyArgs(key), commandId],
+			});
+		}, "CAS");
+	}
+
+	/** Record a continuing message's command in its thread (idempotent: a retry records nothing new). */
+	async recordSessionThreadCommand(
+		key: SessionThreadKey,
+		input: {
+			readonly commandId: string;
+			readonly sessionId: string;
+			readonly digest: string;
+			readonly kind: "prompt" | "chime";
+			readonly now: number;
+		},
+	): Promise<void> {
+		await this.write(
+			{
+				sql: `INSERT OR IGNORE INTO agent_session_thread_commands
+				        (graph_owner_principal, graph_id, agent_key, thread_key, command_id, session_id, digest, kind, opening,
+				         created_at)
+				      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+				args: [...sessionThreadKeyArgs(key), input.commandId, input.sessionId, input.digest, input.kind, input.now],
+			},
+			"UPSERT",
+		);
+	}
+
+	/** The thread's turns a Session has taken: its opening message and every continuing one not refused or withdrawn. */
+	async countSessionThreadTurns(key: SessionThreadKey, sessionId: string): Promise<number> {
+		const result = await this.read({
+			sql: `SELECT COUNT(*) AS n FROM agent_session_thread_commands AS thread_command
+			        LEFT JOIN agent_session_commands AS command ON command.command_id = thread_command.command_id
+			       WHERE thread_command.graph_owner_principal = ? AND thread_command.graph_id = ?
+			         AND thread_command.agent_key = ? AND thread_command.thread_key = ? AND thread_command.session_id = ?
+			         AND (thread_command.opening = 1 OR command.state IS NULL OR command.state NOT IN ('rejected', 'cancelled'))`,
+			args: [...sessionThreadKeyArgs(key), sessionId],
+		});
+		return Number(result.rows[0]?.n ?? 0);
+	}
+
+	/** Whether a Session can still answer: live, passivated (the next message revives it), or ended for good. */
+	async readAgentSessionLiveness(sessionId: string): Promise<"live" | "passivated" | "ended" | null> {
+		const session = await this.readAgentSession(sessionId);
+		if (!session) return null;
+		if (session.lifecycle_state === "closed" || session.lifecycle_state === "faulted") return "ended";
+		const latestResult = await this.read({
+			sql: "SELECT * FROM agent_materializations WHERE session_id = ? ORDER BY generation DESC LIMIT 1",
+			args: [sessionId],
+		});
+		const latest = latestResult.rows[0] ? rowToAgentMaterialization(latestResult.rows[0]) : undefined;
+		if (endedAgentSessionReason(latest)) return "ended";
+		if (latest?.state === "passivated") return "passivated";
+		return "live";
+	}
+
+	/** The client holding a Session's driver lease, or null. */
+	async readAgentSessionDriver(sessionId: string): Promise<string | null> {
+		const session = await this.readAgentSession(sessionId);
+		return session ? currentSessionDriver(session.document_json) : null;
+	}
+
+	/**
+	 * Where a thread's opening message stands. It is the invocation's own first message, not a queued command, so its
+	 * state is read from the answer events that name it: completed on `message.completed`, failed on `turn.failed` or
+	 * `budget.exhausted`, delivered while neither has come.
+	 */
+	async readSessionThreadOpeningState(
+		sessionId: string,
+		commandId: string,
+	): Promise<"delivered" | "completed" | "failed"> {
+		const result = await this.read({
+			sql: `SELECT type FROM agent_session_events
+			       WHERE session_id = ? AND type IN ('message.completed', 'turn.failed', 'budget.exhausted')
+			         AND (command_id = ?
+			              OR (json_valid(payload_json) AND json_extract(payload_json, '$.value.commandId') = ?))
+			       ORDER BY seq DESC LIMIT 1`,
+			args: [sessionId, commandId, commandId],
+		});
+		const type = result.rows[0]?.type;
+		if (type === "message.completed") return "completed";
+		if (type === "turn.failed" || type === "budget.exhausted") return "failed";
+		return "delivered";
+	}
+
 	async listAgentSessionEvents(sessionId: string): Promise<AgentSessionEvent[]> {
 		const result = await this.read({
 			sql: "SELECT * FROM agent_session_events WHERE session_id = ? ORDER BY seq ASC",
@@ -10537,7 +10848,11 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			const refusal =
 				requireDriver && driverLease && driverLease.holder !== clientId
 					? { code: "not_driver", reason: `agent session is driven by ${driverLease.holder}` }
-					: ended && (input.name === "prompt" || input.name === "follow_up" || input.name === "steer")
+					: ended &&
+							(input.name === "prompt" ||
+								input.name === "follow_up" ||
+								input.name === "chime" ||
+								input.name === "steer")
 						? { code: "session_ended", reason: ended }
 						: undefined;
 			if (refusal) {
@@ -10739,7 +11054,7 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 				            WHERE latest.session_id = command.session_id
 				         )
 				       WHERE command.state = 'queued'
-					         AND command.name IN ('prompt', 'follow_up', 'steer', 'goal.get', 'goal.create', 'goal.complete')
+					         AND command.name IN ('prompt', 'follow_up', 'chime', 'steer', 'goal.get', 'goal.create', 'goal.complete')
 				         AND session.lifecycle_state = 'open'
 				         AND session.family_root_session_id = session.session_id
 				         AND (
@@ -10859,7 +11174,7 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			             SELECT MAX(latest.generation) FROM agent_materializations AS latest
 			              WHERE latest.session_id = command.session_id
 			           )
-			         WHERE command.state = 'queued' AND command.name IN ('prompt', 'follow_up', 'steer')
+			         WHERE command.state = 'queued' AND command.name IN ('prompt', 'follow_up', 'chime', 'steer')
 			           AND session.lifecycle_state = 'open'
 			           AND session.family_root_session_id = session.session_id
 			           AND (
@@ -14229,6 +14544,21 @@ function budgetVectorFromConstraints(constraints: AgentRuntimeConstraintsV2): Ag
 		},
 		"runtime budget",
 	);
+}
+
+/** The limit a Session's account was opened with: a thread's budget when one was given, else its binding's. */
+async function sessionBudgetLimitTx(
+	tx: StoreTx,
+	sessionId: string,
+	constraints: AgentRuntimeConstraintsV2,
+): Promise<AgentSessionBudgetVectorV1> {
+	const override = await tx.execute({
+		sql: "SELECT limit_json FROM agent_session_budget_overrides WHERE session_id = ?",
+		args: [sessionId],
+	});
+	const row = override.rows[0];
+	if (!row) return budgetVectorFromConstraints(constraints);
+	return validateAgentSessionBudgetVector(JSON.parse(String(row.limit_json)), "thread budget");
 }
 
 function budgetVectorFromChildSlice(slice: AgentSessionChildBudgetSliceV1): AgentSessionBudgetVectorV1 {
@@ -18712,6 +19042,83 @@ async function readAgentSessionTx(
 	const result = await tx.execute({ sql: "SELECT * FROM agent_sessions WHERE session_id = ?", args: [sessionId] });
 	const row = result.rows[0];
 	return row ? rowToAgentSession(row) : null;
+}
+
+export interface SessionThreadKey {
+	readonly graphOwnerPrincipal: string;
+	readonly graphId: string;
+	readonly agentKey: string;
+	readonly threadKey: string;
+}
+
+export interface SessionThreadRecord {
+	readonly graph_owner_principal: string;
+	readonly graph_id: string;
+	readonly agent_key: string;
+	readonly thread_key: string;
+	readonly owner_user_id: string;
+	readonly state: "starting" | "bound";
+	readonly session_id: string | null;
+	readonly previous_session_id: string | null;
+	readonly run_id: string | null;
+	readonly driver_client_id: string;
+	readonly opening_command_id: string;
+	readonly budget: unknown;
+	readonly agent: unknown;
+	readonly mode: unknown;
+	readonly claim_expires_at: number | null;
+	readonly created_at: number;
+	readonly updated_at: number;
+}
+
+export interface SessionThreadCommandRecord {
+	readonly command_id: string;
+	readonly session_id: string | null;
+	readonly digest: string;
+	readonly kind: "prompt" | "chime";
+	readonly opening: boolean;
+	readonly created_at: number;
+}
+
+function sessionThreadKeyArgs(key: SessionThreadKey): [string, string, string, string] {
+	return [key.graphOwnerPrincipal, key.graphId, key.agentKey, key.threadKey];
+}
+
+function parseJsonColumn(value: unknown): unknown {
+	return typeof value === "string" ? JSON.parse(value) : undefined;
+}
+
+function rowToSessionThread(row: Row): SessionThreadRecord {
+	return {
+		graph_owner_principal: String(row.graph_owner_principal),
+		graph_id: String(row.graph_id),
+		agent_key: String(row.agent_key),
+		thread_key: String(row.thread_key),
+		owner_user_id: String(row.owner_user_id),
+		state: row.state === "bound" ? "bound" : "starting",
+		session_id: row.session_id == null ? null : String(row.session_id),
+		previous_session_id: row.previous_session_id == null ? null : String(row.previous_session_id),
+		run_id: row.run_id == null ? null : String(row.run_id),
+		driver_client_id: String(row.driver_client_id),
+		opening_command_id: String(row.opening_command_id),
+		budget: parseJsonColumn(row.budget_json),
+		agent: parseJsonColumn(row.agent_json),
+		mode: parseJsonColumn(row.mode_json),
+		claim_expires_at: row.claim_expires_at == null ? null : Number(row.claim_expires_at),
+		created_at: Number(row.created_at),
+		updated_at: Number(row.updated_at),
+	};
+}
+
+function rowToSessionThreadCommand(row: Row): SessionThreadCommandRecord {
+	return {
+		command_id: String(row.command_id),
+		session_id: row.session_id == null ? null : String(row.session_id),
+		digest: String(row.digest),
+		kind: row.kind === "chime" ? "chime" : "prompt",
+		opening: Number(row.opening) === 1,
+		created_at: Number(row.created_at),
+	};
 }
 
 async function appendAgentSessionEventTx(

@@ -50,6 +50,7 @@ import {
 	validateAgentSessionCommand,
 } from "./agent-runtime/session-contract.js";
 import { mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
+import { sessionThreadInvocations } from "./agent-runtime/session-thread.js";
 import { admitTurnContextRefs, parseTurnContextRefs, TurnContextRefsError } from "./agent-runtime/turn-context.js";
 import { canonicalJson } from "./agent-subject/canonical-json.js";
 import { SessionStoreIntentLog } from "./agent-subject/intent-log.js";
@@ -133,6 +134,11 @@ import { createPhanesPrivacyRetirementHandler, PhanesPrivacyEpochGate } from "./
 import { resolveRuntimeBundleDescriptor, SOPHIA_AGENT_RUNTIME_BUNDLE_ID } from "./runtime-bundles.js";
 import { ALL_STATES, type SandboxState, SandboxStore } from "./sandbox-store.js";
 import { SessionStore } from "./session-store.js";
+import {
+	handleSessionThreadLookup,
+	handleSessionThreadMessage,
+	type SessionThreadRouteDeps,
+} from "./session-thread-route.js";
 import {
 	buildDefaultMnemosyneDescriptor,
 	type MnemosyneRequestOptions,
@@ -2847,6 +2853,66 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		return;
 	}
 
+	// POST /api/agent-sessions — a chat thread's message: create or continue the thread's Session.
+	// GET /api/agent-sessions/thread — find a thread's Session, sending nothing. (docs/agent-session-contract.md, 3)
+	if (
+		(method === "POST" && pathname === "/api/agent-sessions") ||
+		(method === "GET" && pathname === "/api/agent-sessions/thread")
+	) {
+		span?.updateName(`${method} ${pathname}`);
+		const ownerUserId = await requireAuthenticatedOwner(request, response, { coded: true });
+		if (!ownerUserId) return;
+		const authContext = resolveHostedAuthContext(request.headers);
+		let address: GatewayGraphAddress | undefined;
+		try {
+			address = gatewayRequestFacts(request, authContext).address;
+		} catch (error) {
+			if (error instanceof InvocationFault) {
+				sendJson(response, error.status, { error: error.message, code: error.code });
+				return;
+			}
+			throw error;
+		}
+		const delegationSecret = process.env.CHOREOGRAPH_GATEWAY_HUMAN_DELEGATION_SECRET?.trim();
+		const caller = resolveWorkflowCallerContext({
+			authMethod: authContext?.method ?? "delegated_bearer",
+			ownerUserId,
+			triggerAdapter: firstHeaderValue(request.headers["x-sophia-trigger-adapter"])?.trim(),
+			humanDelegation: firstHeaderValue(request.headers["x-sophia-human-delegation"])?.trim(),
+			humanDelegationSecret: delegationSecret,
+			actorRef: canonicalActorRef(ownerUserId),
+			graphOwnerPrincipal: address?.graphOwnerPrincipal ?? canonicalActorRef(ownerUserId),
+		});
+		const deps: SessionThreadRouteDeps = {
+			runtime: ctx.runtime,
+			dispatch: (inner, innerResponse) => routeRequest(inner, innerResponse, ctx),
+			ownerUserId,
+			...(address ? { address } : {}),
+			callerIsOwner: caller.authMethod === "owner",
+			// A bearer the gateway resolved is the person themself; only the door's path needs the proof.
+			ownerProofConfigured: authContext?.method !== "internal_service" || Boolean(delegationSecret),
+		};
+		let body: unknown;
+		if (method === "POST") {
+			try {
+				body = await readJsonBody(request);
+			} catch (error) {
+				if (error instanceof BadRequestError) {
+					sendJson(response, 400, { error: error.message, code: "request_invalid" });
+					return;
+				}
+				throw error;
+			}
+		}
+		response.setTimeout(0);
+		const answer =
+			method === "POST"
+				? await handleSessionThreadMessage(request, body, deps)
+				: await handleSessionThreadLookup(url, deps);
+		sendJson(response, answer.status, answer.body);
+		return;
+	}
+
 	// GET /api/agent-sessions/:sessionId — read the collaborative session document.
 	const agentSessionSchedulesMatch = pathname.match(
 		/^\/api\/agent-sessions\/([^/]+)\/schedules(?:\/([^/]+))?(?:\/cancel)?$/,
@@ -3192,6 +3258,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		const allowed = new Set<AgentSessionCommandName>([
 			"prompt",
 			"follow_up",
+			"chime",
 			"steer",
 			"abort",
 			"goal.get",
@@ -3205,7 +3272,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			return;
 		}
 		if (
-			(name === "prompt" || name === "follow_up" || name === "steer") &&
+			(name === "prompt" || name === "follow_up" || name === "chime" || name === "steer") &&
 			(typeof payload.text !== "string" || !payload.text.trim())
 		) {
 			sendJson(response, 400, { error: `${name} requires payload.text` });
@@ -3246,7 +3313,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				throw error;
 			}
 		}
-		if (name === "prompt" || name === "follow_up" || name === "steer") {
+		if (name === "prompt" || name === "follow_up" || name === "chime" || name === "steer") {
 			const refusal = await creditRefusalForCommand(ctx, ownerUserId, session, commandId);
 			if (refusal) {
 				sendJson(response, 402, refusal);
@@ -3261,6 +3328,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				name: name as AgentSessionCommandName,
 				payload,
 				now: Date.now(),
+				// Anyone in the room may chime (docs/agent-session-contract.md, section 5): it needs no driver lease.
+				...(name === "chime" ? { requireDriver: false } : {}),
 			});
 			if (!submitted) {
 				sendJson(response, 404, { error: "Agent session not found" });
@@ -4390,6 +4459,25 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			const stampedRunner: NodeRunner = workspaceChatHost
 				? (spec) => provenanceRunner(stampWorkspaceChatSpec(spec, workspaceChatHost))
 				: provenanceRunner;
+			// A chat thread's opening message (the create-or-continue route built this request itself, so only it carries
+			// a stamp): its first headed node is the thread's Session, its first turn names the opening command, and its
+			// budget account opens from the thread's budget (`session-thread.ts`).
+			const threadStamp = sessionThreadInvocations.get(request);
+			let threadStamped = false;
+			const threadRunner: NodeRunner = threadStamp
+				? (spec) => {
+						if (
+							!threadStamped &&
+							(spec.depth ?? 0) === 0 &&
+							(spec.sandboxGeneration ?? 0) === 0 &&
+							spec.interactionMode === "headed"
+						) {
+							threadStamped = true;
+							return stampedRunner({ ...spec, sessionThread: threadStamp });
+						}
+						return stampedRunner(spec);
+					}
+				: stampedRunner;
 
 			// ── The post-fan-out continuation. Both the sync and async modes call
 			// this; in async mode it runs AFTER the 202 has shipped (the response is
@@ -4401,7 +4489,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				// project onto the SSE `phase.entered`/`phase.exited`/`log` stream.
 				const run = await runWorkflow(
 					{
-						runNode: stampedRunner,
+						runNode: threadRunner,
 						...(runGraph ? { graph: runGraph } : {}),
 						runId,
 						now: () => Date.now(),
