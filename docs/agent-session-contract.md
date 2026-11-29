@@ -309,6 +309,17 @@ An event (exists, changed: top-level `commandId` new):
   "commandId": "c-7", "payload": { ... } }
 ```
 
+**Every accepted command ends in exactly one terminal event** (exists, changed 2026-11-29): a
+`prompt`, `follow_up` or `chime` that was accepted (`command.accepted`) gets exactly one of
+`message.completed`, `turn.failed`, or `budget.exhausted` with `dimension: "message_turns"` (which
+carries the partial output and is not followed by a `message.completed`), each naming its
+`commandId`; or, if it never ran, its command ends `cancelled` (removed while queued) or
+`rejected` (refused at submission, with no turn). A command that reads `completed` always has its
+`message.completed`; one that reads `failed` always has its `turn.failed` or `budget.exhausted`.
+Fixed 2026-11-29: a message queued while a passivated session was reviving was not delivered
+until the revived body's next idle passivation, then failed there; it is now taken right after the
+message that woke the session, and a passivating body is sent its quiesce alone.
+
 `commandId` is the command the event belongs to, or `null` (lifecycle events). Every turn event
 of a message names its command, the creating message included (new: today the first turn carries
 none). A chat edge's breakers count by it.

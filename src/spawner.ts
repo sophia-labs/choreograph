@@ -1739,13 +1739,15 @@ export class SandboxSpawner {
 		const existing = this.passivationTimers.get(input.sessionId);
 		if (existing) clearTimeout(existing);
 		if (input.idleMs === 0) return this.startPassivationTask(input);
+		// Test seam: a host test may shorten the idle wait (never set in a release; the binding's value is the rule).
+		const idleMs = testDurationOverride("CHOREOGRAPH_TEST_IDLE_PASSIVATE_MS") ?? input.idleMs;
 		const timer = setTimeout(() => {
 			this.passivationTimers.delete(input.sessionId);
 			if (this.shuttingDown) return;
 			void this.startPassivationTask(input).catch((error) => {
 				console.error(`[memory] passivation failed for ${input.sessionId}: ${String(error)}`);
 			});
-		}, input.idleMs);
+		}, idleMs);
 		timer.unref?.();
 		this.passivationTimers.set(input.sessionId, timer);
 		return Promise.resolve();
@@ -1805,7 +1807,10 @@ export class SandboxSpawner {
 		if (this.shuttingDown) {
 			await this.drainShutdownQuiesceCommand(materialization.sandbox_id, quiesceCommandId);
 		} else {
-			await this.drainAgentSessionCommands(materialization.sandbox_id);
+			// The quiesce alone: a person's message queued now would reach a body that may no longer call its model
+			// ("inference reservation does not belong to the exact running materialization") and fail. Left queued, it
+			// revives the next generation once this one has passivated.
+			await this.drainExactAgentSessionCommand(materialization.sandbox_id, quiesceCommandId);
 		}
 		const quiesce = await this.waitForAgentCommandCompletion(quiesceCommandId);
 		if (quiesce.state !== "completed") throw new Error(quiesce.error ?? "Prime quiescence command failed");
@@ -5120,6 +5125,10 @@ export class SandboxSpawner {
 			void cleanupBoundBody().catch(() => undefined);
 		};
 		input.signal.addEventListener("abort", abort, { once: true });
+		// Test seam: hold a revival before its body starts, so a test can send a second message into exactly the window
+		// where it is queued for a generation that is not yet running (never set in a release).
+		const activationDelayMs = testDurationOverride("CHOREOGRAPH_TEST_ACTIVATION_DELAY_MS");
+		if (activationDelayMs) await new Promise((resolve) => setTimeout(resolve, activationDelayMs));
 		const execution = runner(spec);
 		try {
 			const sandboxId = await Promise.race([
@@ -5137,6 +5146,16 @@ export class SandboxSpawner {
 				if (current?.state !== "delivered" && current?.state !== "completed") {
 					throw new Error("Command did not acquire its exact materialization");
 				}
+			}
+			// Every other message queued for this generation while it was starting (sent at once with the one that woke
+			// it): no live delivery could take them, the generation was not running yet, and no activation will, it is
+			// running now. Undelivered, they waited for the next idle passivation, a minute later (2026-11-29, under
+			// load: two messages to a passivated session, one answer within the chat edge's wait). After the exact one,
+			// in order.
+			if (!input.signal.aborted && !this.shuttingDown) {
+				await this.drainAgentSessionCommands(sandboxId).catch((error) => {
+					console.error(`[commands] post-revival drain failed for ${sandboxId}: ${String(error)}`);
+				});
 			}
 			await execution;
 		} catch (error) {
@@ -8167,6 +8186,12 @@ function withPersonTurnText(event: SandboxEvent, active: ActiveSandbox): Sandbox
 	if (text === undefined) return event;
 	active.personTurnTexts.delete(event.command_id);
 	return { ...event, text };
+}
+
+/** A positive duration from a test-only environment variable, else undefined. */
+function testDurationOverride(name: string): number | undefined {
+	const value = Number(process.env[name]);
+	return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function bridgeCommandName(
