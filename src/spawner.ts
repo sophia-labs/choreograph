@@ -3418,7 +3418,8 @@ export class SandboxSpawner {
 		let event = primeWorkerEventToSandboxEvent(message, request);
 		if (event.type === "done" || event.type === "error" || event.type === "truncated") {
 			// An answer (or a failed or cut-off turn) carries what its model calls used since the previous one.
-			event = { ...event, usage: (active.turnUsage ??= new TurnUsageMeter()).take() };
+			active.turnUsage ??= new TurnUsageMeter();
+			event = { ...event, usage: active.turnUsage.take() };
 		}
 		this.handleWorkerEvent(sandboxId, withPersonTurnText(event, active), active, monitorSpan, onHeartbeat);
 	}
@@ -4362,7 +4363,8 @@ export class SandboxSpawner {
 							);
 							terminalCommitted = true;
 							if (settled.applied) {
-								(active.turnUsage ??= new TurnUsageMeter()).add({
+								active.turnUsage ??= new TurnUsageMeter();
+								active.turnUsage.add({
 									inputTokens: settlement.billingEvent.inputTokens,
 									outputTokens: settlement.billingEvent.outputTokens,
 									costUsdMicros: settlement.usage.costUsdMicros,
