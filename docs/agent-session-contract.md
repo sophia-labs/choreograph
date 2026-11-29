@@ -394,18 +394,33 @@ the chat's mode, never as the person and never through the agent's own tools:
   nothing is filed and the chat works the same.
 The agent's own authority (what it may read and write with its tools) stays what its mode says.
 
+**Consent is decided at a run's start, never later (exists, changed 2026-11-29).** A run's records
+are filed only if the run started while Compute held the consented lane, and only by that same
+Compute process. Each Compute process that holds the lane mints a records epoch when it first sees
+it; every run's `run_started` journal event is stamped with the epoch it started under (or with
+none). The run record, the session-projection window (which files the owner's recent runs on the
+graph together) and any retry file only runs stamped with the current process's epoch. So:
+- a run that started while records were declined is never filed, not by its own finish and not
+  by a later run's window after consent;
+- the engine changes consent only by restarting Compute, so a withdrawal ends the process, and the
+  runs in flight end with it: no later process files them (its epoch differs), including after a
+  re-consent;
+- what the engine already accepted before a withdrawal stays in the graph: Compute cannot recall
+  an accepted batch, and the owner removes it with the engine's own tools if they wish;
+- a run from before this rule (no stamp) is never filed again.
+
 ## 9. The door's graph-addressed session route (for the ENGINE seat)
 
 The engine binds, under a graph address, routes that forward to Compute's paths unchanged:
 
 | door | Compute |
 |---|---|
-| `POST /g/{graph}/agent-sessions` | `POST /api/agent-sessions` |
-| `GET /g/{graph}/agent-sessions/thread?...` | `GET /api/agent-sessions/thread?...` |
-| `GET /g/{graph}/agent-sessions/{id}` (and `/events`, `/commands`) | `GET /api/agent-sessions/{id}...` |
-| `POST /g/{graph}/agent-sessions/{id}/commands` | `POST /api/agent-sessions/{id}/commands` |
+| `POST /o/{owner}/g/{graph}/agent-sessions` | `POST /api/agent-sessions` |
+| `GET /o/{owner}/g/{graph}/agent-sessions/thread?...` | `GET /api/agent-sessions/thread?...` |
+| `GET /o/{owner}/g/{graph}/agent-sessions/{id}` (and `/events`, `/commands`) | `GET /api/agent-sessions/{id}...` |
+| `POST /o/{owner}/g/{graph}/agent-sessions/{id}/commands` | `POST /api/agent-sessions/{id}/commands` |
 
-behind a narrow scope the owner consents to for the chat edge, with the graph and actor pinned
+(the owner-addressed form; the engine rewrites it to its internal `/g/{graph}` form) behind a narrow scope the owner consents to for the chat edge, with the graph and actor pinned
 by the door (never taken from the body) and `Accept`/`Last-Event-ID` passed through for SSE.
 
 ## 10. What the door must carry (for the ENGINE seat)

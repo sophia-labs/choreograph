@@ -29,6 +29,7 @@ import {
 import { READ_ONLY_MNEMOSYNE_TOOLS } from "../mnemosyne.js";
 import type { JournalStore, RunEvent, RunHeader } from "./journal-store.js";
 import { serializeRunProvenance } from "./provenance.js";
+import { recordsLaneStampOf, runRecordsEligible } from "./records-lane.js";
 import type { AgentNodeResult, NodeState, RunRecord } from "./types.js";
 import {
 	mintAgentRunUri,
@@ -322,7 +323,14 @@ export async function foldRunToAgentSessionProjection(
 export async function foldOwnerGraphRunsToAgentSessionProjection(
 	journal: JournalStore,
 	runId: string,
-	opts: { limit: number },
+	opts: {
+		limit: number;
+		/**
+		 * File only runs stamped at their start with this records epoch (`records-lane.ts`): a run that started without
+		 * the owner's consent, or under an earlier Compute process, is left out. Absent: every run (a fold for testing).
+		 */
+		recordsEpoch?: string | null;
+	},
 ): Promise<{ runs: RunRecord[]; request: RunAgentSessionProjectionIngestRequest }> {
 	const { header } = await journal.readRun(runId);
 	if (!header) {
@@ -347,6 +355,9 @@ export async function foldOwnerGraphRunsToAgentSessionProjection(
 	for (const candidate of ordered) {
 		const { header: runHeader, events } = await journal.readRun(candidate.run_id);
 		if (!runHeader || runHeader.status === "running") {
+			continue;
+		}
+		if (opts.recordsEpoch !== undefined && !runRecordsEligible(recordsLaneStampOf(events), opts.recordsEpoch)) {
 			continue;
 		}
 		const run = reconstructRunRecord(runHeader, events);

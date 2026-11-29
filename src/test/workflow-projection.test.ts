@@ -37,7 +37,11 @@ function tmpJournal(): { journal: JournalStore; dir: string } {
 }
 
 /** Seed a journal with a complete 2-node run (1 map + 1 synth). */
-async function seedRun(journal: JournalStore, runId: string): Promise<void> {
+async function seedRun(
+	journal: JournalStore,
+	runId: string,
+	recordsLane?: { readonly epoch: string | null },
+): Promise<void> {
 	const mapAgentId = MAP_AGENT_ID;
 	const synthAgentId = SYNTH_AGENT_ID;
 
@@ -48,7 +52,11 @@ async function seedRun(journal: JournalStore, runId: string): Promise<void> {
 		owner_user_id: "owner-1",
 		started_at: 1000,
 	});
-	await journal.appendEvent(runId, { type: "run_started", ts: 1000 });
+	await journal.appendEvent(runId, {
+		type: "run_started",
+		ts: 1000,
+		...(recordsLane ? { payload: { workflowName: "graph-survey-synthesize", recordsLane } } : {}),
+	});
 	await journal.appendEvent(runId, {
 		type: "phase_entered",
 		ts: 1000,
@@ -384,6 +392,36 @@ describe("foldRunToProvenance", () => {
 		assert.equal(turn.realizedBy, "urn:sophia:wf-run:wfr-project:agent:map-d1");
 		assert.equal(turn.turnGrain, "node");
 		assert.deepEqual(turn.usedTool, [`urn:sophia:agent:${cheapAgent}:tool:remember`]);
+		journal.close();
+	});
+
+	// The CLI seat's finding (2026-11-29): with records declined, a reply filed nothing, as it should; then the owner
+	// consented, one more reply was made, and the window filed both runs. A run is filed only under the consent it
+	// started with (`records-lane.ts`).
+	it("files only runs that started under this process's consent, never one from before it", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-declined", { epoch: null });
+		await seedRun(journal, "wfr-earlier-consent", { epoch: "rle-earlier" });
+		await seedRun(journal, "wfr-unstamped");
+		await seedRun(journal, "wfr-consented", { epoch: "rle-now" });
+		const { runs, request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-consented", {
+			limit: 100,
+			recordsEpoch: "rle-now",
+		});
+		assert.deepEqual(
+			runs.map((run) => run.runId),
+			["wfr-consented"],
+		);
+		const anchors = request.payload.records.filter((r) => r.kind === "WorkflowRunAnchor").map((r) => r.localId);
+		assert.deepEqual(anchors, ["urn:sophia:wf-run:wfr-consented"]);
+		const declined = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-declined", {
+			limit: 100,
+			recordsEpoch: null,
+		});
+		assert.equal(declined.runs.length, 0);
+		assert.equal(declined.request.payload.records.length, 0);
 		journal.close();
 	});
 

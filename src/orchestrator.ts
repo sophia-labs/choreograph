@@ -199,6 +199,7 @@ import {
 	serializeAgentRunProvenance,
 	serializeRunStartedProvenance,
 } from "./workflow/provenance.js";
+import { currentRecordsEpoch, recordsLaneStampAtStart, runRecordsEligible } from "./workflow/records-lane.js";
 import {
 	getWorkflow,
 	listWorkflows,
@@ -4167,6 +4168,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				payload: { workflowName: entry.compiled.meta.name },
 			});
 
+			// The owner's consent to file this run's records is the lane this Compute process holds as the run starts.
+			const runRecordsStamp = recordsLaneStampAtStart(Boolean(graphEmporiumIngestUrl));
 			// ── Journal: open the run header + run_started (non-fatal). The journal
 			// is the source of truth; a hiccup here must never sink a good run.
 			try {
@@ -4181,7 +4184,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				await ctx.journal.appendEvent(runId, {
 					type: "run_started",
 					ts: startedAt,
-					payload: { workflowName: entry.compiled.meta.name },
+					// Whether this run's records may ever be filed (`records-lane.ts`): decided now, never later.
+					payload: { workflowName: entry.compiled.meta.name, recordsLane: runRecordsStamp },
 				});
 			} catch (err) {
 				console.error(`[workflow] journal createRun failed for ${runId}: ${String(err)}`);
@@ -4567,7 +4571,14 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				// a gateway SPARQL reject must NOT turn a good run into a 500.
 				// ensureWorkflowDef is relocated to AFTER fan-out so a pre-fan-out
 				// SPARQL reject can't abort before any agent runs.
-				if (graph && hostWritesGraph && emporiumIngestUrl) {
+				// A run is filed through the lane only when it started under this process's consent (`records-lane.ts`).
+				const runRecordsFiled = runRecordsEligible(
+					runRecordsStamp,
+					currentRecordsEpoch(Boolean(emporiumIngestUrl)),
+				);
+				if (graph && hostWritesGraph && emporiumIngestUrl && !runRecordsFiled) {
+					console.warn(`[workflow] ${runId} started without the owner's consent to file records: none filed`);
+				} else if (graph && hostWritesGraph && emporiumIngestUrl) {
 					let emporiumRunIngestOk = false;
 					// ── ADDITIVE + FLAG-GATED: file the run via the emporium runs-ingest
 					// route INSTEAD of the direct wf: emit. Same NON-FATAL posture — a
@@ -5499,9 +5510,12 @@ export async function emitWorkflowAgentArtifactsBestEffort(args: {
 
 	if (emporiumIngestUrl) {
 		try {
-			const { request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, runId, {
+			// Only runs that started under this process's consent are in the window (`records-lane.ts`).
+			const { request, runs } = await foldOwnerGraphRunsToAgentSessionProjection(journal, runId, {
 				limit: readWorkflowSessionProjectionLimit(),
+				recordsEpoch: currentRecordsEpoch(true),
 			});
+			if (runs.length === 0) return;
 			const result = serviceAuth
 				? await postEmporiumIngest(emporiumIngestUrl, graphId, request, {
 						mode: "gateway",
