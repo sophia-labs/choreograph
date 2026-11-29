@@ -4146,8 +4146,11 @@ export class SandboxSpawner {
 					this.openRouterUserInferenceEnabled,
 				);
 				// No key for the provider itself: refuse before anything is reserved or sent, in words a chat edge maps
-				// (`turnFailureCode`). An injected proxy (a test's) is its own judge.
-				if (!selectedCredential.apiKey && this.llmProxy === proxyLlmRequest) {
+				// (`turnFailureCode`). An injected proxy (a test's) is its own judge. A host with a credit gate decides
+				// credit first, at the reservation below: its refusal is the coded `insufficient_credit` the app keys
+				// on, and it must not be masked by this one. The keyless refusal is for a host without a gate (a local
+				// home, where the owner brings the key).
+				if (!selectedCredential.apiKey && this.llmProxy === proxyLlmRequest && !this.creditGate) {
 					throw new Error("model_key_missing: no model key is set up on this host");
 				}
 			}
