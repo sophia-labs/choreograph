@@ -40,15 +40,57 @@ interface Counters {
 	truncated: boolean;
 	/** Set at the cap's abort until the run ends: the one turn pi opens after it, which never reaches the model. */
 	afterCap?: boolean;
+	/**
+	 * The command whose message the current run answers; for the invocation's own first message, the thread's opening
+	 * command when the host names one (`initial_command_id`), else absent.
+	 */
+	commandId?: string;
+	/** Where the current message's model output begins in the transcript: its tokens are counted from here. */
+	messageStart: number;
+	/** A cancel ended the running turn: it ends as `turn.failed` with code `cancelled`. */
+	cancelled?: boolean;
 }
+
+type Outcome = NonNullable<AgentSpawnResult["outcome"]>;
 
 interface Completion {
 	status: AgentSpawnResult["status"];
 	output: string;
+	outcome?: Outcome;
 	event:
-		| { name: "message.completed"; payload: { output: string } }
-		| { name: "budget.exhausted"; payload: { output: string; turns: number } }
-		| { name: "turn.failed"; payload: { message: string } };
+		| { name: "message.completed"; payload: { output: string; outcome?: Outcome; outcomeSource?: "call" | "marker" } }
+		| { name: "budget.exhausted"; payload: { output: string; turns: number; dimension?: "message_turns" } }
+		| { name: "turn.failed"; payload: { message: string; code?: "cancelled" } };
+}
+
+const NO_REPLY_MARKER = "<no-reply/>";
+const NEEDS_PERSON_MARKER = "<needs-person/>";
+
+/**
+ * A completed message's outcome (docs/agent-session-contract.md, section 7): the agent's `done` call names it when it
+ * can, and wins; else the markers in its text say it. The markers are stripped from the output either way, so one
+ * quoted from the room never reaches the thread as text.
+ */
+export function completedOutcome(
+	text: string,
+	called: Outcome | undefined,
+): { output: string; outcome: Outcome; outcomeSource: "call" | "marker" } {
+	const trimmed = text.trim();
+	const needsPerson = trimmed.startsWith(NEEDS_PERSON_MARKER);
+	const stripped = trimmed.replaceAll(NEEDS_PERSON_MARKER, "").replaceAll(NO_REPLY_MARKER, "").trim();
+	const marked: Outcome = needsPerson ? "needs_person" : stripped === "" ? "no_reply" : "reply";
+	const outcome = called ?? marked;
+	return { output: outcome === "no_reply" ? "" : stripped, outcome, outcomeSource: called ? "call" : "marker" };
+}
+
+function completed(status: AgentSpawnResult["status"], text: string, called: Outcome | undefined): Completion {
+	const answer = completedOutcome(text, called);
+	return {
+		status,
+		output: answer.output,
+		outcome: answer.outcome,
+		event: { name: "message.completed", payload: answer },
+	};
 }
 
 export async function runBody(
@@ -134,7 +176,7 @@ export async function runBody(
 			onError: (error) => log(`extension ${error.extensionPath} failed on ${error.event}: ${String(error.error)}`),
 		});
 
-		const counters: Counters = { turns: 0, toolCalls: 0, truncated: false };
+		const counters: Counters = { turns: 0, toolCalls: 0, truncated: false, messageStart: session.messages.length };
 		const live = session;
 		const spawnRequest = request;
 		unsubscribers.push(live.subscribe((event) => reportEvent(event, spawnRequest, counters, bridge, live)));
@@ -144,21 +186,23 @@ export async function runBody(
 			bridge.onSteer((command) => {
 				const completesActivation = initialCommandPending;
 				if (completesActivation) initialCommandPending = false;
-				void steer(live, command)
-					.then(async () => {
-						bridge.emitEvent({
-							name: "input.steer",
-							payload: { text: command.payload.text },
-							...(command.commandId ? { commandId: command.commandId } : {}),
-							causationId: command.messageId,
-						});
-						if (completesActivation) {
+				bridge.emitEvent({
+					name: "input.steer",
+					payload: { text: command.payload.text },
+					...(command.commandId ? { commandId: command.commandId } : {}),
+					causationId: command.messageId,
+				});
+				void steer(live, command, surface, counters)
+					.then(async (startedRun) => {
+						// A steer to an idle session is a message: it starts a run, and that run ends in an answer the host
+						// records, as a prompt's does. One into a running turn is absorbed by it, and that turn answers.
+						if (completesActivation || startedRun) {
 							await live.waitForIdle();
 							const completion = classify(spawnRequest, surface.terminal, counters, live);
-							bridge.emitEvent(completion.event);
+							bridge.emitEvent(answering(completion.event, counters));
 							const result = spawnResult(spawnRequest, live, bridge, counters, surface, completion);
 							bridge.emitCommandResult(command, { status: "completed", result });
-							bridge.emitResult(result);
+							if (completesActivation) bridge.emitResult(result);
 							return;
 						}
 						bridge.emitCommandResult(command, { status: "completed" });
@@ -179,6 +223,15 @@ export async function runBody(
 		let tail: Promise<void> = Promise.resolve();
 		const subscribeCommands = () =>
 			bridge.onCommand((command) => {
+				// A cancel (or abort) ends the running turn now: it is never queued behind the turn it ends.
+				if (command.name === "input.abort") {
+					void cancelRunningTurn(live, counters).then(
+						() => bridge.emitCommandResult(command, { status: "completed" }),
+						(error: unknown) =>
+							bridge.emitCommandResult(command, { status: "failed", error: errorMessage(error) }),
+					);
+					return;
+				}
 				tail = tail.then(async () => {
 					const firstStimulus =
 						initialCommandPending &&
@@ -208,10 +261,11 @@ export async function runBody(
 			unsubscribers.push(subscribeCommands());
 		} else {
 			surface.beginCommand();
+			beginMessage(counters, live, request.initial_command_id);
 			await live.prompt(request.intent, { expandPromptTemplates: false, source: "extension" });
 			await live.waitForIdle();
 			const completion = classify(request, surface.terminal, counters, live);
-			bridge.emitEvent(completion.event);
+			bridge.emitEvent(answering(completion.event, counters));
 			bridge.emitResult(spawnResult(request, live, bridge, counters, surface, completion));
 			unsubscribers.push(subscribeCommands());
 		}
@@ -236,6 +290,14 @@ export async function runBody(
 		bridge.close();
 		if (root) rmSync(root, { recursive: true, force: true });
 	}
+}
+
+/** End the running turn, if one runs (its command then ends `turn.failed`, code `cancelled`). True when one ran. */
+async function cancelRunningTurn(session: AgentSession, counters: Counters): Promise<boolean> {
+	if (session.isIdle) return false;
+	counters.cancelled = true;
+	await session.abort();
+	return true;
 }
 
 /** Fail at activation, with the reason, for what only the hosted Prime body provides. */
@@ -266,6 +328,14 @@ function completionContract(request: AgentSpawnRequest): string | undefined {
 			"# Required completion contract",
 			"Complete any necessary work, then call the `submit` tool exactly once with arguments matching its schema.",
 			"Do not print, fence, or narrate the final JSON as assistant text. Plain JSON text does not complete this task.",
+		].join("\n");
+	}
+	if (request.interaction_mode === "headed") {
+		return [
+			"# Answering in a conversation",
+			"Answer in plain text, or end your turn with the `done` tool and say its `outcome`:",
+			"`reply` (the summary is said), `no_reply` (nothing needs saying), or `needs_person` (a person must decide).",
+			"Without `done`: answer `<no-reply/>` alone when nothing needs saying, or begin with `<needs-person/>` when a person must decide.",
 		].join("\n");
 	}
 	if (request.wards.require_done_tool) {
@@ -301,13 +371,22 @@ function attestation(request: AgentSpawnRequest): string {
 	].join("\n");
 }
 
-async function steer(session: AgentSession, command: SteerCommand): Promise<void> {
+/** Steer the session. Resolves true when the steer started a run (nothing was running), false when it joined one. */
+async function steer(
+	session: AgentSession,
+	command: SteerCommand,
+	surface: HostToolSurface,
+	counters: Counters,
+): Promise<boolean> {
 	// A steer while nothing runs starts a run with it (the host's steer of an idle session is a prompt).
 	if (session.isIdle) {
+		surface.beginCommand();
+		beginMessage(counters, session, command.commandId);
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
-		return;
+		return true;
 	}
 	await session.steer(command.payload.text, undefined, { source: "extension" });
+	return false;
 }
 
 async function residentCommand(
@@ -338,21 +417,48 @@ async function residentCommand(
 		});
 	}
 	surface.beginCommand();
+	beginMessage(counters, session, command.commandId);
 	bridge.emitEvent({
 		name: command.name,
 		payload: { text: command.payload.text },
 		...(command.commandId ? { commandId: command.commandId } : {}),
 		causationId: command.messageId,
 	});
-	if (command.name === "input.prompt" || session.isIdle) {
+	// A run already going (a steer started one) takes the message as its follow-up: pi refuses a prompt into a running
+	// turn ("Agent is already processing. Specify streamingBehavior..."), and would fail the person's message with it.
+	if (session.isIdle) {
 		await session.prompt(command.payload.text, { expandPromptTemplates: false, source: "extension" });
 	} else {
 		await session.followUp(command.payload.text, undefined, { source: "extension" });
 	}
 	await session.waitForIdle();
 	const completion = classify(request, surface.terminal, counters, session);
-	bridge.emitEvent(completion.event);
+	bridge.emitEvent(answering(completion.event, counters));
 	return spawnResult(request, session, bridge, counters, surface, completion);
+}
+
+/**
+ * A message begins: its turns are counted from one and its tokens from here, so the per-message turn limit
+ * (`maxTurns`) bounds each message and a long conversation never trips it (the thread's own budget bounds the whole).
+ */
+function beginMessage(
+	counters: Counters,
+	session: Pick<AgentSession, "messages">,
+	commandId: string | undefined,
+): void {
+	counters.turns = 0;
+	counters.truncated = false;
+	counters.afterCap = false;
+	counters.commandId = commandId;
+	counters.messageStart = session.messages.length;
+}
+
+/** A turn's event, naming the command whose message the turn answers (when one asked for it). */
+function answering<Event extends { name: string; payload: unknown }>(
+	event: Event,
+	counters: Pick<Counters, "commandId">,
+): Event & { commandId?: string } {
+	return counters.commandId ? { ...event, commandId: counters.commandId } : event;
 }
 
 function isGoalCommand(
@@ -374,7 +480,7 @@ export function reportEvent(
 		// (2026-10-21, a clerk at turn 24 of 24).
 		case "turn_start":
 			if (counters.afterCap) return;
-			bridge.emitEvent({ name: "turn.started", payload: { turn: counters.turns + 1 } });
+			bridge.emitEvent(answering({ name: "turn.started", payload: { turn: counters.turns + 1 } }, counters));
 			return;
 		case "turn_end":
 			if (counters.afterCap) {
@@ -382,7 +488,7 @@ export function reportEvent(
 				return;
 			}
 			counters.turns += 1;
-			bridge.emitEvent({ name: "turn.completed", payload: { turn: counters.turns } });
+			bridge.emitEvent(answering({ name: "turn.completed", payload: { turn: counters.turns } }, counters));
 			if (counters.turns >= request.runtime_binding.constraints.maxTurns) {
 				counters.truncated = true;
 				counters.afterCap = true;
@@ -431,10 +537,15 @@ function classify(
 	session: AgentSession,
 ): Completion {
 	const fallback = session.getLastAssistantText() ?? "";
-	if (terminal.signaled) {
-		const output = terminal.output ?? fallback;
-		return { status: "terminated", output, event: { name: "message.completed", payload: { output } } };
+	if (counters.cancelled) {
+		counters.cancelled = false;
+		return {
+			status: "error",
+			output: "Cancelled.",
+			event: { name: "turn.failed", payload: { message: "Cancelled.", code: "cancelled" } },
+		};
 	}
+	if (terminal.signaled) return completed("terminated", terminal.output ?? fallback, terminal.outcome);
 	// At the cap the body aborted its own run, so the aborted call after it is not a failure of the model's.
 	if (request.output_schema && counters.truncated) {
 		const output = `Stopped after ${String(counters.turns)} turn${counters.turns === 1 ? "" : "s"} without an answer.`;
@@ -451,18 +562,17 @@ function classify(
 		return {
 			status: "truncated",
 			output: fallback,
-			event: { name: "budget.exhausted", payload: { output: fallback, turns: counters.turns } },
+			event: {
+				name: "budget.exhausted",
+				payload: { output: fallback, turns: counters.turns, dimension: "message_turns" },
+			},
 		};
 	}
 	if (request.wards.require_done_tool) {
 		const output = "The agent stopped without calling done().";
 		return { status: "error", output, event: { name: "turn.failed", payload: { message: output } } };
 	}
-	return {
-		status: "terminated",
-		output: fallback,
-		event: { name: "message.completed", payload: { output: fallback } },
-	};
+	return completed("terminated", fallback, undefined);
 }
 
 /** A run that ended on a failed model call (the host refused it, the provider failed, the budget ran out). */
@@ -490,9 +600,10 @@ function spawnResult(
 		spawn_id: request.spawn_id,
 		status: completion.status,
 		output: completion.output,
+		...(completion.outcome ? { outcome: completion.outcome } : {}),
 		turns: counters.turns,
 		messages: JSON.parse(JSON.stringify(messages)),
-		tokens: tokenTotal(messages),
+		tokens: tokenTotal(session.messages.slice(counters.messageStart)),
 		tool_calls: counters.toolCalls,
 		...(surface.terminal.structuredOutput === undefined
 			? {}

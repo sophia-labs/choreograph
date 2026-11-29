@@ -108,10 +108,12 @@ import {
 } from "./agent-runtime/result-validation.js";
 import { parseRlmHostError, type RlmHostError } from "./agent-runtime/rlm-control-contract.js";
 import { AGENT_SESSION_SEMANTIC_EVENT_SCHEMA, mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
+import { renderSessionThreadTurn, sessionThreadTurnOfPayload } from "./agent-runtime/session-thread.js";
 import { SittingWatch, sittingWallClockWords } from "./agent-runtime/sitting-watch.js";
 import { toolFailureLogLine } from "./agent-runtime/tool-error-summary.js";
 import { type DeletionReceiptV1, deletionReceipts } from "./agent-runtime/tool-targets.js";
 import { admitTurnContextRefs, turnTextForModel } from "./agent-runtime/turn-context.js";
+import { TurnUsageMeter } from "./agent-runtime/turn-usage.js";
 import { canonicalDigest, canonicalJson } from "./agent-subject/canonical-json.js";
 import type { HostedAuthContext } from "./auth.js";
 import {
@@ -261,7 +263,7 @@ import {
 	type ReserveAgentSessionInferenceBudgetInput,
 	type WorkflowRuntimeStore,
 } from "./workflow/runtime-store.js";
-import type { AgentNodeResult } from "./workflow/types.js";
+import type { AgentNodeResult, AgentNodeSpec } from "./workflow/types.js";
 import {
 	builtInModeFenceForSession,
 	workspaceChatGrantTools,
@@ -347,6 +349,8 @@ export interface MnemosyneRequestOptions {
 
 interface ActiveSandbox {
 	record: SandboxRecord;
+	/** The model calls settled since this body's last answer (`turn-usage.ts`). */
+	turnUsage?: TurnUsageMeter;
 	process: ChildProcess;
 	cgroupPath?: string;
 	timeout?: ReturnType<typeof setTimeout>;
@@ -1423,6 +1427,7 @@ export class SandboxSpawner {
 			request.await_initial_command === true &&
 			(command.name === "prompt" ||
 				command.name === "follow_up" ||
+				command.name === "chime" ||
 				command.name === "steer" ||
 				isPrimeGoalCommandName(command.name)) &&
 			active.materializationResultCommandId === undefined
@@ -1696,6 +1701,23 @@ export class SandboxSpawner {
 		});
 	}
 
+	/** Record one event of a durable activation's body in its Session's event log, as that generation's. */
+	private async mirrorActivationEvent(
+		spec: AgentNodeSpec,
+		activation: { session_id: string; target_generation: number; activation_id: string },
+		event: BusEvent,
+	): Promise<void> {
+		if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
+		const semanticEvent = mirrorAgentSessionEvent(event, spec);
+		if (!semanticEvent) return;
+		await this.workflowRuntime!.appendAgentSessionEventForGeneration(
+			activation.session_id,
+			activation.target_generation,
+			activation.activation_id,
+			semanticEvent,
+		);
+	}
+
 	scheduleAgentPassivation(input: {
 		sessionId: string;
 		generation: number;
@@ -1717,13 +1739,15 @@ export class SandboxSpawner {
 		const existing = this.passivationTimers.get(input.sessionId);
 		if (existing) clearTimeout(existing);
 		if (input.idleMs === 0) return this.startPassivationTask(input);
+		// Test seam: a host test may shorten the idle wait (never set in a release; the binding's value is the rule).
+		const idleMs = testDurationOverride("CHOREOGRAPH_TEST_IDLE_PASSIVATE_MS") ?? input.idleMs;
 		const timer = setTimeout(() => {
 			this.passivationTimers.delete(input.sessionId);
 			if (this.shuttingDown) return;
 			void this.startPassivationTask(input).catch((error) => {
 				console.error(`[memory] passivation failed for ${input.sessionId}: ${String(error)}`);
 			});
-		}, input.idleMs);
+		}, idleMs);
 		timer.unref?.();
 		this.passivationTimers.set(input.sessionId, timer);
 		return Promise.resolve();
@@ -1783,7 +1807,10 @@ export class SandboxSpawner {
 		if (this.shuttingDown) {
 			await this.drainShutdownQuiesceCommand(materialization.sandbox_id, quiesceCommandId);
 		} else {
-			await this.drainAgentSessionCommands(materialization.sandbox_id);
+			// The quiesce alone: a person's message queued now would reach a body that may no longer call its model
+			// ("inference reservation does not belong to the exact running materialization") and fail. Left queued, it
+			// revives the next generation once this one has passivated.
+			await this.drainExactAgentSessionCommand(materialization.sandbox_id, quiesceCommandId);
 		}
 		const quiesce = await this.waitForAgentCommandCompletion(quiesceCommandId);
 		if (quiesce.state !== "completed") throw new Error(quiesce.error ?? "Prime quiescence command failed");
@@ -2315,6 +2342,7 @@ export class SandboxSpawner {
 				...(invocationId === undefined ? {} : { invocation_id: invocationId }),
 				intent,
 				await_initial_command: request.await_initial_command ?? config.await_initial_command,
+				...(config.initial_command_id ? { initial_command_id: config.initial_command_id } : {}),
 				messages,
 				system_prompt: resolvedSystemPrompt,
 				...(contentAuthority ? { verified_execution_capsule: contentAuthority } : {}),
@@ -3387,13 +3415,12 @@ export class SandboxSpawner {
 			}
 			return;
 		}
-		this.handleWorkerEvent(
-			sandboxId,
-			withPersonTurnText(primeWorkerEventToSandboxEvent(message, request), active),
-			active,
-			monitorSpan,
-			onHeartbeat,
-		);
+		let event = primeWorkerEventToSandboxEvent(message, request);
+		if (event.type === "done" || event.type === "error" || event.type === "truncated") {
+			// An answer (or a failed or cut-off turn) carries what its model calls used since the previous one.
+			event = { ...event, usage: (active.turnUsage ??= new TurnUsageMeter()).take() };
+		}
+		this.handleWorkerEvent(sandboxId, withPersonTurnText(event, active), active, monitorSpan, onHeartbeat);
 	}
 
 	private async enqueueGoalHandoff<T>(active: ActiveSandbox, work: () => Promise<T>): Promise<T> {
@@ -3962,7 +3989,13 @@ export class SandboxSpawner {
 			error = cause instanceof Error ? cause.message : String(cause);
 		}
 		const creditRefusal = active.creditRefusal;
-		if (creditRefusal && (command.name === "prompt" || command.name === "follow_up" || command.name === "steer")) {
+		if (
+			creditRefusal &&
+			(command.name === "prompt" ||
+				command.name === "follow_up" ||
+				command.name === "chime" ||
+				command.name === "steer")
+		) {
 			// A refused model call ended this command's turn quietly, so the worker reports "completed" with an
 			// empty answer. The person's message was NOT answered: settle it as failed, with the coded reason.
 			active.creditRefusal = undefined;
@@ -3970,6 +4003,14 @@ export class SandboxSpawner {
 				status = "failed";
 				error = creditRefusal.message;
 			}
+		}
+		const turnFailure =
+			result && "status" in result && result.status === "error" ? (result as AgentSpawnResult) : undefined;
+		if (status === "completed" && turnFailure) {
+			// The body answered with a failed turn (a refused or failed model call, a missing submit()): the person's
+			// message was not answered. Settle it failed, with the turn's own words (a credit refusal kept its own above).
+			status = "failed";
+			error = turnFailure.output?.trim() || "the turn failed";
 		}
 		await this.workflowRuntime.completeAgentSessionCommand(message.commandId, request.generation, {
 			status,
@@ -4103,6 +4144,11 @@ export class SandboxSpawner {
 					process.env.OPENROUTER_API_KEY,
 					this.openRouterUserInferenceEnabled,
 				);
+				// No key for the provider itself: refuse before anything is reserved or sent, in words a chat edge maps
+				// (`turnFailureCode`). An injected proxy (a test's) is its own judge.
+				if (!selectedCredential.apiKey && this.llmProxy === proxyLlmRequest) {
+					throw new Error("model_key_missing: no model key is set up on this host");
+				}
 			}
 			const workflowRuntime = this.workflowRuntime;
 			const reservationInput: ReserveAgentSessionInferenceBudgetInput = {
@@ -4315,6 +4361,13 @@ export class SandboxSpawner {
 								},
 							);
 							terminalCommitted = true;
+							if (settled.applied) {
+								(active.turnUsage ??= new TurnUsageMeter()).add({
+									inputTokens: settlement.billingEvent.inputTokens,
+									outputTokens: settlement.billingEvent.outputTokens,
+									costUsdMicros: settlement.usage.costUsdMicros,
+								});
+							}
 							void this.wakeAgentSessionFamilyProjection();
 							const budgetViolation =
 								settled.exhaustedDimensions.length === 0
@@ -4840,17 +4893,9 @@ export class SandboxSpawner {
 				resolveBound(sandboxId);
 				void this.refreshAgentSessionFamily(input.fire.session_id, sandboxId);
 			},
-			onEvent: async ({ event }) => {
-				if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
-				const semanticEvent = mirrorAgentSessionEvent(event, spec);
-				if (!semanticEvent) return;
-				await this.workflowRuntime!.appendAgentSessionEventForGeneration(
-					input.fire.session_id,
-					input.fire.target_generation,
-					input.fire.activation_id,
-					semanticEvent,
-				);
-			},
+			onEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.fire, event),
+			// The body stays up after this activation's first result: later commands' turns are recorded too.
+			onResidentEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.fire, event),
 		});
 		const runner = makeRuntimeNodeRunner({
 			runtime: this.workflowRuntime,
@@ -5038,17 +5083,9 @@ export class SandboxSpawner {
 				resolveBound(sandboxId);
 				void this.refreshAgentSessionFamily(input.activation.session_id, sandboxId);
 			},
-			onEvent: async ({ event }) => {
-				if ("category" in event && event.category === "execution" && event.type === "compute.cell") return;
-				const semanticEvent = mirrorAgentSessionEvent(event, spec);
-				if (!semanticEvent) return;
-				await this.workflowRuntime!.appendAgentSessionEventForGeneration(
-					input.activation.session_id,
-					input.activation.target_generation,
-					input.activation.activation_id,
-					semanticEvent,
-				);
-			},
+			onEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.activation, event),
+			// The body stays up after this activation's first result: later commands' turns are recorded too.
+			onResidentEvent: async ({ event }) => this.mirrorActivationEvent(spec, input.activation, event),
 		});
 		const runner = makeRuntimeNodeRunner({
 			runtime: this.workflowRuntime,
@@ -5093,6 +5130,10 @@ export class SandboxSpawner {
 			void cleanupBoundBody().catch(() => undefined);
 		};
 		input.signal.addEventListener("abort", abort, { once: true });
+		// Test seam: hold a revival before its body starts, so a test can send a second message into exactly the window
+		// where it is queued for a generation that is not yet running (never set in a release).
+		const activationDelayMs = testDurationOverride("CHOREOGRAPH_TEST_ACTIVATION_DELAY_MS");
+		if (activationDelayMs) await new Promise((resolve) => setTimeout(resolve, activationDelayMs));
 		const execution = runner(spec);
 		try {
 			const sandboxId = await Promise.race([
@@ -5110,6 +5151,16 @@ export class SandboxSpawner {
 				if (current?.state !== "delivered" && current?.state !== "completed") {
 					throw new Error("Command did not acquire its exact materialization");
 				}
+			}
+			// Every other message queued for this generation while it was starting (sent at once with the one that woke
+			// it): no live delivery could take them, the generation was not running yet, and no activation will, it is
+			// running now. Undelivered, they waited for the next idle passivation, a minute later (2026-11-29, under
+			// load: two messages to a passivated session, one answer within the chat edge's wait). After the exact one,
+			// in order.
+			if (!input.signal.aborted && !this.shuttingDown) {
+				await this.drainAgentSessionCommands(sandboxId).catch((error) => {
+					console.error(`[commands] post-revival drain failed for ${sandboxId}: ${String(error)}`);
+				});
 			}
 			await execution;
 		} catch (error) {
@@ -8113,13 +8164,19 @@ function workerCommandPayload(
 	admittedContextRefs: readonly string[],
 ): Record<string, unknown> {
 	const payload = command.payload as Record<string, unknown>;
-	if ((command.name !== "prompt" && command.name !== "follow_up") || !Object.hasOwn(payload, "contextRefs")) {
-		return payload;
-	}
-	const { contextRefs: _sent, ...rest } = payload;
+	if (command.name !== "prompt" && command.name !== "follow_up" && command.name !== "chime") return payload;
+	// A chat thread's message carries who said it and the thread messages around it beside its text
+	// (`session-thread.ts`); the model reads them rendered, the transcript the words alone. A chime is always tagged.
+	const threadTurn = sessionThreadTurnOfPayload(
+		payload,
+		command.client_id,
+		command.name === "chime" ? "chime" : "prompt",
+	);
+	if (!Object.hasOwn(payload, "contextRefs") && !threadTurn) return payload;
+	const { contextRefs: _sent, speaker: _speaker, context: _context, eventId: _eventId, ...rest } = payload;
 	const text = String(payload.text);
 	// Only refs the session's graph answered for the person are named (`admitCommandContextRefs`), never the sent list.
-	const modelText = turnTextForModel(text, admittedContextRefs);
+	const modelText = turnTextForModel(renderSessionThreadTurn(text, threadTurn), admittedContextRefs);
 	if (modelText !== text) {
 		active.personTurnTexts ??= new Map();
 		active.personTurnTexts.set(command.command_id, text);
@@ -8134,6 +8191,12 @@ function withPersonTurnText(event: SandboxEvent, active: ActiveSandbox): Sandbox
 	if (text === undefined) return event;
 	active.personTurnTexts.delete(event.command_id);
 	return { ...event, text };
+}
+
+/** A positive duration from a test-only environment variable, else undefined. */
+function testDurationOverride(name: string): number | undefined {
+	const value = Number(process.env[name]);
+	return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function bridgeCommandName(
@@ -8151,10 +8214,12 @@ function bridgeCommandName(
 		case "prompt":
 			return "input.prompt";
 		case "follow_up":
+		case "chime":
 			return "input.follow_up";
 		case "steer":
 			return "input.steer";
 		case "abort":
+		case "cancel":
 			return "input.abort";
 		case "quiesce":
 			return "runtime.quiesce";
@@ -8178,6 +8243,11 @@ function isToolErrorResult(result: unknown): boolean {
 	return result !== null && typeof result === "object" && (result as { isError?: unknown }).isError === true;
 }
 
+/** The command a turn's event answers, when a command asked for it (the invocation's own first turn has none). */
+function commandOf(message: PrimeWorkerEventV1): { command_id?: string } {
+	return message.commandId ? { command_id: message.commandId } : {};
+}
+
 function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: AgentSpawnRequest): SandboxEvent {
 	const payload = message.payload as Record<string, unknown>;
 	switch (message.name) {
@@ -8193,15 +8263,30 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 				...(typeof payload.clientId === "string" ? { client_id: payload.clientId } : {}),
 			};
 		case "turn.started":
-			return { type: "turn_start", turn: Number(payload.turn) };
+			return { type: "turn_start", turn: Number(payload.turn), ...commandOf(message) };
 		case "turn.completed":
-			return { type: "turn_end", turn: Number(payload.turn) };
+			return { type: "turn_end", turn: Number(payload.turn), ...commandOf(message) };
 		case "turn.failed":
-			return { type: "error", message: String(payload.message) };
+			return {
+				type: "error",
+				message: String(payload.message),
+				...(typeof payload.code === "string" ? { code: payload.code } : {}),
+				...commandOf(message),
+			};
 		case "message.delta":
 			return { type: "text", content: String(payload.delta) };
 		case "message.completed":
-			return { type: "done", output: String(payload.output) };
+			return {
+				type: "done",
+				output: String(payload.output),
+				...(payload.outcome === "reply" || payload.outcome === "no_reply" || payload.outcome === "needs_person"
+					? { outcome: payload.outcome }
+					: {}),
+				...(payload.outcomeSource === "call" || payload.outcomeSource === "marker"
+					? { outcome_source: payload.outcomeSource }
+					: {}),
+				...commandOf(message),
+			};
 		case "reasoning.delta":
 			return { type: "thinking", content: String(payload.delta) };
 		case "tool.started":
@@ -8223,7 +8308,13 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 				...(typeof payload.cellRef === "string" ? { cell_ref: payload.cellRef } : {}),
 			};
 		case "budget.exhausted":
-			return { type: "truncated", output: String(payload.output), turns: Number(payload.turns) };
+			return {
+				type: "truncated",
+				output: String(payload.output),
+				turns: Number(payload.turns),
+				...(payload.dimension === "message_turns" ? { dimension: "message_turns" as const } : {}),
+				...commandOf(message),
+			};
 		case "goal.updated":
 		case "compaction.started":
 		case "compaction.completed":

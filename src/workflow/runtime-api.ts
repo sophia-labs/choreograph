@@ -10,6 +10,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ChatSessionFactsV1 } from "../chat-catalogue.js";
 import type {
+	AgentSessionBudgetSnapshot,
+	AgentSessionBudgetVectorV1,
 	AgentSessionControlMutationResult,
 	AgentSessionDocumentOp,
 	AgentSessionEvent,
@@ -83,6 +85,8 @@ export interface WorkflowRuntimeAgentEventProjection {
 	seq: number;
 	ts: number;
 	type: string;
+	/** The command the event belongs to, or null (docs/agent-session-contract.md, section 7). */
+	commandId: string | null;
 	payload: unknown;
 }
 
@@ -182,14 +186,53 @@ export function projectAgentSession(
 	};
 }
 
+/**
+ * A Session's budget account as a caller reads it: what it may spend in all, what it has spent and holds reserved, and
+ * what remains, per dimension (turns are model calls; tokens, cost in USD micros, wall time, artifact bytes). The
+ * account is the Session's whole life, every generation, so a chat edge can keep a per-thread budget against it.
+ */
+export function projectAgentSessionBudget(snapshot: AgentSessionBudgetSnapshot | null): {
+	readonly limit: AgentSessionBudgetVectorV1;
+	readonly spent: AgentSessionBudgetVectorV1;
+	readonly reserved: AgentSessionBudgetVectorV1;
+	readonly remaining: AgentSessionBudgetVectorV1;
+	readonly exhausted: boolean;
+	readonly revision: number;
+} | null {
+	if (!snapshot) return null;
+	const { account } = snapshot;
+	return {
+		limit: account.limit,
+		spent: account.spent,
+		reserved: account.reserved,
+		remaining: snapshot.available,
+		exhausted: account.exhausted,
+		revision: account.revision,
+	};
+}
+
 export function projectAgentSessionEvent(event: AgentSessionEvent): WorkflowRuntimeAgentEventProjection {
 	return {
 		sessionId: event.session_id,
 		seq: event.seq,
 		ts: event.ts,
 		type: event.type,
+		commandId: agentSessionEventCommandId(event),
 		payload: event.payload,
 	};
+}
+
+/**
+ * The command an event belongs to, wherever its writer put it (the row's column, a host event's payload, a body
+ * event's `payload.value`), so a chat edge attributes every event by one field. Null for lifecycle events.
+ */
+export function agentSessionEventCommandId(event: AgentSessionEvent): string | null {
+	const row = (event as { command_id?: unknown }).command_id;
+	if (typeof row === "string" && row) return row;
+	const payload = asRecord(event.payload);
+	if (typeof payload.commandId === "string" && payload.commandId) return payload.commandId;
+	const value = asRecord(payload.value);
+	return typeof value.commandId === "string" && value.commandId ? value.commandId : null;
 }
 
 export function projectAgentSessionDocumentOp(op: AgentSessionDocumentOp): WorkflowRuntimeDocumentOpProjection {
@@ -331,8 +374,10 @@ export function startAgentSessionSseStream(
 				cursor = event.seq;
 			}
 
-			const session = await runtime.readAgentSession(sessionId);
-			if (isTerminalAgentSessionStatus(session?.status)) {
+			// A headed session reads `completed` after its first answer and goes on answering: the stream stays open
+			// until the session has ended for good (it can never answer again).
+			const liveness = await runtime.readAgentSessionLiveness(sessionId);
+			if (liveness !== "live" && liveness !== "passivated") {
 				const tail = await runtime.listAgentSessionEventsAfter(sessionId, cursor);
 				for (const event of tail) {
 					if (closed) return;

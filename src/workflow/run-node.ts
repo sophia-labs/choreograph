@@ -19,6 +19,7 @@ import {
 } from "../agent-runtime/content-authority-runtime.js";
 import { validateAgentOntologyBinding } from "../agent-runtime/ontology-binding.js";
 import { type AgentRuntimeBindingV2, validateResolvedAgentRuntimeBinding } from "../agent-runtime/profile.js";
+import { renderSessionThreadTurn } from "../agent-runtime/session-thread.js";
 import { sittingTurnCapWords } from "../agent-runtime/sitting-watch.js";
 import { turnTextForModel } from "../agent-runtime/turn-context.js";
 import { authMethodLabel, type HostedAuthContext } from "../auth.js";
@@ -62,6 +63,14 @@ export interface NodeRunnerDeps {
 	onProcessSpawn?: (info: { spec: AgentNodeSpec; sandboxId: string; pid: number }) => void | Promise<void>;
 	/** Persist or project sandbox events before the node result is committed. */
 	onEvent?: (info: { spec: AgentNodeSpec; sandboxId: string; event: BusEvent }) => void | Promise<void>;
+	/**
+	 * The events of a resident body after its first result: the turns of every later command delivered to the same
+	 * materialization, until the body exits. A resident outlives its node's result, so without this nobody records
+	 * them, and a continued session's later turns reach no durable event (2026-11-28: a chat's second message was
+	 * answered by the body and recorded only as `command.completed`). In order, one at a time; a failure is logged,
+	 * never thrown, since the node's result is already settled.
+	 */
+	onResidentEvent?: (info: { spec: AgentNodeSpec; sandboxId: string; event: BusEvent }) => void | Promise<void>;
 	/** Mint fresh host capability adapters for this node/sandbox generation. */
 	bindCapabilities?: (spec: AgentNodeSpec) => Promise<ReadonlyMap<string, CapabilityBackend>>;
 	/** Resolve the exact trusted host-gate policy for every bound capability. */
@@ -95,7 +104,12 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 		}
 		// What the person has open is the model's to read, never the Session's prompt (D5): the first message carries
 		// the note, `spec.prompt` (the transcript, the title, the sandbox's intent) keeps the person's words.
-		const modelPrompt = turnTextForModel(spec.prompt, spec.contextRefs);
+		// A chat thread's opening message reaches the model with who said it and the thread messages around it
+		// (`session-thread.ts`); the transcript keeps the words alone, as for every later message.
+		const modelPrompt = turnTextForModel(
+			renderSessionThreadTurn(spec.prompt, spec.sessionThread?.turn),
+			spec.contextRefs,
+		);
 		const baseWorkerConfig: AgentWorkerConfig = {
 			mode: "agent",
 			intent: modelPrompt,
@@ -107,6 +121,7 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 			depth: spec.depth ?? 0,
 			restore_state: spec.restoreState,
 			await_initial_command: spec.awaitInitialCommand,
+			...(spec.sessionThread ? { initial_command_id: spec.sessionThread.openingCommandId } : {}),
 			runtime_binding: semantic.runtime,
 			runtime_binding_digest: semantic.runtimeDigest,
 			agent_ontology: semantic.ontology,
@@ -197,10 +212,32 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 					});
 				}
 			: undefined;
+		let residentTail: Promise<void> = Promise.resolve();
+		const observeResident = deps.onResidentEvent
+			? (event: BusEvent): void => {
+					residentTail = residentTail.then(async () => {
+						try {
+							await deps.onResidentEvent?.({ spec, sandboxId: record.sandbox_id, event });
+						} catch (error) {
+							console.error(
+								`[workflow] resident event of ${record.sandbox_id.slice(0, 8)} not recorded: ${error instanceof Error ? error.message : String(error)}`,
+							);
+						}
+					});
+				}
+			: undefined;
 		let result: AgentNodeResult | undefined;
 		let resultFault: unknown;
 		try {
-			result = await awaitNodeResult(deps.eventBus, record.sandbox_id, spec, queuedAt, now, observe);
+			result = await awaitNodeResult(
+				deps.eventBus,
+				record.sandbox_id,
+				spec,
+				queuedAt,
+				now,
+				observe,
+				observeResident,
+			);
 		} catch (error) {
 			resultFault = error;
 		}
@@ -287,7 +324,11 @@ function attenuateGraphAccess(base: MnemosyneRequestOptions, spec: AgentNodeSpec
 	};
 }
 
-/** Subscribe to a sandbox's lifecycle and resolve its node result. */
+/**
+ * Subscribe to a sandbox's lifecycle and resolve its node result. With `onResidentEvent`, a resident body's result
+ * (`materialization.result`, the body stays up for further commands) does not end the subscription: every later event
+ * of the sandbox goes to `onResidentEvent` until its lifecycle ends.
+ */
 export function awaitNodeResult(
 	eventBus: SandboxEventBus,
 	sandboxId: string,
@@ -295,24 +336,32 @@ export function awaitNodeResult(
 	queuedAt: number,
 	now: () => number,
 	onEvent?: (event: BusEvent) => void,
+	onResidentEvent?: (event: BusEvent) => void,
 ): Promise<AgentNodeResult> {
 	return new Promise<AgentNodeResult>((resolve) => {
 		let startedAt = queuedAt;
 		let settled = false;
+		let resident = false;
 		let unsubscribe: () => void = () => {};
+		let unsubscribed = false;
+		const stop = (): void => {
+			unsubscribed = true;
+			unsubscribe();
+		};
 
 		const finish = (event: Extract<BusEvent, { type: "terminal" }>): void => {
 			if (settled) {
 				return;
 			}
 			settled = true;
-			unsubscribe();
+			stop();
 			resolve(mapTerminal(event, spec, queuedAt, startedAt, now()));
 		};
 		const finishMaterialization = (event: Extract<BusEvent, { type: "materialization.result" }>): void => {
 			if (settled) return;
 			settled = true;
-			unsubscribe();
+			if (onResidentEvent) resident = true;
+			else stop();
 			resolve(mapSpawnResult(event.result, "done", undefined, spec, queuedAt, startedAt, now()));
 		};
 
@@ -328,6 +377,11 @@ export function awaitNodeResult(
 				for (const replayed of event.recent_events) {
 					handle(replayed);
 				}
+				return;
+			}
+			if (resident) {
+				onResidentEvent?.(event);
+				if (event.category === "lifecycle" && event.type === "terminal") stop();
 				return;
 			}
 			onEvent?.(event);
@@ -347,7 +401,7 @@ export function awaitNodeResult(
 
 		unsubscribe = eventBus.subscribe(handle, { sandbox_id: sandboxId });
 		// If the terminal already arrived via the snapshot replay above, clean up.
-		if (settled) {
+		if (unsubscribed || (settled && !resident)) {
 			unsubscribe();
 		}
 	});

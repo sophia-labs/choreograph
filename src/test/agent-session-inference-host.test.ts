@@ -14,8 +14,10 @@ import { SandboxStore } from "../sandbox-store.js";
 import { SandboxSpawner } from "../spawner.js";
 import type { ProxyAssistantMessageEvent } from "../wire-protocol.js";
 import { ZERO_USAGE } from "../wire-protocol.js";
+import { projectAgentSessionBudget } from "../workflow/runtime-api.js";
 import { WorkflowRuntimeStore } from "../workflow/runtime-store.js";
 import type { AgentNodeSpec } from "../workflow/types.js";
+import { DEFAULT_WORKSPACE_CHAT_MODEL } from "../workflow/workspace-chat.js";
 import { makeTestAgentSemanticBinding } from "./agent-semantic-fixture.js";
 
 describe("Agent Session inference host", { concurrency: false }, () => {
@@ -101,6 +103,79 @@ describe("Agent Session inference host", { concurrency: false }, () => {
 				},
 				llmProxy: async function* (_model, _context, options) {
 					dispatchedKey = options?.apiKey;
+					yield {
+						type: "done",
+						reason: "stop",
+						usage: { ...ZERO_USAGE, input: 1000, output: 500, totalTokens: 1500 },
+					};
+				},
+			},
+		);
+	});
+
+	// A chat edge keeps a per-thread budget: each answer says what its model calls used, and the Session read says what
+	// its account has left. The mock reports no usage, so this feeds the host two priced calls.
+	it("puts each answer's model usage on its message.completed and keeps the Session's account readable", async () => {
+		await withHarness(
+			async ({ runtime, spawner }) => {
+				const session = await seedRunningRoot(runtime, {
+					suffix: "turn-usage",
+					model: DEFAULT_WORKSPACE_CHAT_MODEL,
+				});
+				const active = activeFor(session);
+				const responses: Record<string, unknown>[] = [];
+				await hostInference(spawner, session, active, responseChild(responses), "req-usage-1");
+				await hostInference(spawner, session, active, responseChild(responses), "req-usage-2");
+				const snapshot = await runtime.readAgentSessionBudgetSnapshot(session.sessionId);
+				const budget = projectAgentSessionBudget(snapshot);
+				assert.ok(budget);
+				assert.equal(budget.spent.turns, 2);
+				assert.ok(budget.spent.costUsdMicros > 0);
+				assert.equal(budget.remaining.turns, budget.limit.turns - 2);
+				assert.equal(budget.remaining.costUsdMicros, budget.limit.costUsdMicros - budget.spent.costUsdMicros);
+
+				const seen: Array<Record<string, unknown>> = [];
+				const host = spawner as unknown as {
+					handleWorkerEvent(sandboxId: string, event: Record<string, unknown>): void;
+					handlePrimeWorkerEvent(
+						sandboxId: string,
+						message: Record<string, unknown>,
+						active: unknown,
+						span: unknown,
+						onHeartbeat: () => void,
+					): Promise<void>;
+				};
+				host.handleWorkerEvent = (_sandboxId, event) => seen.push(event);
+				const answer = (seq: number) => ({
+					protocol: PRIME_HOST_PROTOCOL_VERSION,
+					messageId: `worker.event:${session.sandboxId}:0:${String(seq)}`,
+					sessionId: session.sessionId,
+					sandboxId: session.sandboxId,
+					generation: 0,
+					correlationId: "cmd-usage",
+					causationId: "cmd-usage",
+					commandId: "cmd-usage",
+					direction: "worker_to_host",
+					kind: "event",
+					workerSequence: seq,
+					name: "message.completed",
+					payload: { output: "two calls" },
+				});
+				await host.handlePrimeWorkerEvent(session.sandboxId, answer(10), active, {}, () => {});
+				await host.handlePrimeWorkerEvent(session.sandboxId, answer(11), active, {}, () => {});
+				assert.deepEqual(seen[0]?.usage, {
+					inputTokens: 2000,
+					outputTokens: 1000,
+					costUsdMicros: budget.spent.costUsdMicros,
+					calls: 2,
+				});
+				assert.equal(seen[0]?.command_id, "cmd-usage");
+				// The next answer starts its own count: nothing was called since.
+				assert.deepEqual(seen[1]?.usage, { inputTokens: 0, outputTokens: 0, costUsdMicros: 0, calls: 0 });
+			},
+			{
+				llmProxy: async function* () {
+					yield { type: "start" };
 					yield {
 						type: "done",
 						reason: "stop",

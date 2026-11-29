@@ -8,6 +8,7 @@ import type { AgentEmbodimentV1, RuntimeOverlayRole } from "./agent-runtime/evol
 import type { MeaningfulObjectRefV1 } from "./agent-runtime/meaningful-object.js";
 import type { AgentOntologyBindingV1 } from "./agent-runtime/ontology-binding.js";
 import type { AgentRuntimeBindingV2 } from "./agent-runtime/profile.js";
+import type { TurnUsageV1 } from "./agent-runtime/turn-usage.js";
 import type { AgentSeedRefV1 } from "./chat-seed.js";
 
 export const RUNTIME_OVERLAY_MATERIALIZATION_SCHEMA = "sophia.runtime-overlay-materialization.v1" as const;
@@ -88,6 +89,8 @@ export interface AgentSpawnRequest {
 	intent: string;
 	/** Wait for an exact durable prompt command instead of inventing an initial turn. */
 	await_initial_command?: true;
+	/** The command the invocation's own first message answers (a chat thread's opening message): its turn events name it. */
+	initial_command_id?: string;
 	messages?: unknown[];
 	system_prompt?: string;
 	/** Sealed I-authority receipt/capsule; Prime must derive its system prompt and skills only from this value. */
@@ -173,6 +176,8 @@ export interface AgentSpawnResult {
 	status: "terminated" | "truncated" | "error";
 	output: string;
 	turns: number;
+	/** A completed message's outcome (docs/agent-session-contract.md, section 7): reply, no_reply or needs_person. */
+	outcome?: "reply" | "no_reply" | "needs_person";
 	messages?: unknown[];
 	/** Total LLM tokens across the run (sum of assistant message usage). */
 	tokens?: number;
@@ -200,16 +205,30 @@ export type SandboxEvent =
 	| { type: "headed_ready" }
 	| { type: "prompt"; text: string; command_id: string }
 	| { type: "follow_up"; text: string; command_id: string }
-	| { type: "turn_start"; turn: number }
+	| { type: "turn_start"; turn: number; command_id?: string }
 	| { type: "text"; content: string }
 	| { type: "thinking"; content: string }
 	| { type: "tool_call"; gate: string; args: Record<string, unknown> }
 	| { type: "tool_result"; gate: string; result: string; is_error: boolean; cell_ref?: string }
 	| { type: "steer"; text: string; command_id?: string; client_id?: string }
-	| { type: "turn_end"; turn: number }
-	| { type: "done"; output: string }
-	| { type: "truncated"; output: string; turns: number }
-	| { type: "error"; message: string }
+	| { type: "turn_end"; turn: number; command_id?: string }
+	| {
+			type: "done";
+			output: string;
+			command_id?: string;
+			usage?: TurnUsageV1;
+			outcome?: "reply" | "no_reply" | "needs_person";
+			outcome_source?: "call" | "marker";
+	  }
+	| {
+			type: "truncated";
+			output: string;
+			turns: number;
+			command_id?: string;
+			usage?: TurnUsageV1;
+			dimension?: "message_turns";
+	  }
+	| { type: "error"; message: string; command_id?: string; usage?: TurnUsageV1; code?: string }
 	| PrimeSemanticEvent;
 
 export interface PrimeSemanticEvent {
@@ -401,6 +420,8 @@ export interface AgentWorkerConfig {
 	restore_state?: unknown;
 	/** Thread the durable-command-first startup mode to the Prime host request. */
 	await_initial_command?: true;
+	/** The command the first message answers, when a chat thread opened the session with it. */
+	initial_command_id?: string;
 	runtime_binding?: AgentRuntimeBindingV2;
 	runtime_binding_digest?: string;
 	agent_ontology?: AgentOntologyBindingV1;

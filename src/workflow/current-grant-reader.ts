@@ -1,5 +1,5 @@
 import { canonicalJson } from "@sophia-labs/canonical-json";
-import { HostedMnemosyneProxy, type HostedServiceAuthConfig } from "../mnemosyne.js";
+import { type HostedDirectMcpConfig, HostedMnemosyneProxy, type HostedServiceAuthConfig } from "../mnemosyne.js";
 import { grantDigest, parseAgentToolGrant } from "./agent-tool-grant.js";
 import { makeHostedGraphWriter, unwrapAuthoredJsonDocument } from "./graph-writer.js";
 
@@ -17,12 +17,23 @@ export class HostedCurrentGrantReader implements CurrentGrantReader {
 	private readonly handles = new Map<string, Promise<HostedMnemosyneProxy>>();
 
 	constructor(
-		private readonly config: {
-			readonly gatewayBaseUrl: string;
-			readonly serviceToken: string;
-			readonly requestTimeoutMs?: number;
-			readonly fetchFn?: typeof fetch;
-		},
+		private readonly config:
+			| {
+					readonly gatewayBaseUrl: string;
+					readonly serviceToken: string;
+					readonly requestTimeoutMs?: number;
+					readonly fetchFn?: typeof fetch;
+			  }
+			| {
+					/**
+					 * A local engine (gardend): Compute reaches the graph through the engine's own MCP with the token the engine
+					 * gave it, as every run's graph proxy does. Without this a passivated Domain Agent's Session could never
+					 * revive on a local home (its command was cancelled `command_activation_grant_reader_unavailable`).
+					 */
+					readonly directMcp: HostedDirectMcpConfig;
+					readonly requestTimeoutMs?: number;
+					readonly fetchFn?: typeof fetch;
+			  },
 	) {}
 
 	static fromEnvironment(
@@ -30,8 +41,13 @@ export class HostedCurrentGrantReader implements CurrentGrantReader {
 	): HostedCurrentGrantReader | undefined {
 		const gatewayBaseUrl = env.MNEMOSYNE_GATEWAY_BASE_URL?.trim();
 		const serviceToken = env.MNEMOSYNE_SERVICE_TOKEN?.trim();
-		if (!gatewayBaseUrl || !serviceToken) return undefined;
-		return new HostedCurrentGrantReader({ gatewayBaseUrl, serviceToken });
+		if (gatewayBaseUrl && serviceToken) return new HostedCurrentGrantReader({ gatewayBaseUrl, serviceToken });
+		const mcpUrl = env.MNEMOSYNE_MCP_URL?.trim();
+		const accessToken =
+			env.CHOREOGRAPH_MCP_ACCESS_TOKEN?.trim() ||
+			env.MNEMOSYNE_MCP_ACCESS_TOKEN?.trim() ||
+			env.MNEMOSYNE_MCP_BEARER_TOKEN?.trim();
+		return mcpUrl && accessToken ? new HostedCurrentGrantReader({ directMcp: { mcpUrl, accessToken } }) : undefined;
 	}
 
 	async readCurrentGrant(ref: {
@@ -74,13 +90,20 @@ export class HostedCurrentGrantReader implements CurrentGrantReader {
 	}
 
 	private async open(ownerPrincipal: string, graphId: string, onBehalfOf: string): Promise<HostedMnemosyneProxy> {
-		const serviceAuth: HostedServiceAuthConfig = {
-			serviceToken: this.config.serviceToken,
-			gatewayBaseUrl: this.config.gatewayBaseUrl,
-			onBehalfOf,
-		};
+		const config = this.config;
+		const access =
+			"directMcp" in config
+				? { apiBaseUrl: config.directMcp.mcpUrl, directMcp: config.directMcp }
+				: {
+						apiBaseUrl: config.gatewayBaseUrl,
+						serviceAuth: {
+							serviceToken: config.serviceToken,
+							gatewayBaseUrl: config.gatewayBaseUrl,
+							onBehalfOf,
+						} satisfies HostedServiceAuthConfig,
+					};
 		const proxy = new HostedMnemosyneProxy({
-			apiBaseUrl: this.config.gatewayBaseUrl,
+			...access,
 			ownerPrincipal,
 			graphId,
 			toolProfile: "full",
@@ -88,7 +111,6 @@ export class HostedCurrentGrantReader implements CurrentGrantReader {
 			label: `schedule-grant:${graphId}`,
 			requestTimeoutMs: this.config.requestTimeoutMs ?? 30_000,
 			requiredTools: ["read_document"],
-			serviceAuth,
 			fetchFn: this.config.fetchFn,
 		});
 		try {

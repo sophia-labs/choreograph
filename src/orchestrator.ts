@@ -50,6 +50,7 @@ import {
 	validateAgentSessionCommand,
 } from "./agent-runtime/session-contract.js";
 import { mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
+import { sessionThreadInvocations } from "./agent-runtime/session-thread.js";
 import { admitTurnContextRefs, parseTurnContextRefs, TurnContextRefsError } from "./agent-runtime/turn-context.js";
 import { canonicalJson } from "./agent-subject/canonical-json.js";
 import { SessionStoreIntentLog } from "./agent-subject/intent-log.js";
@@ -95,7 +96,7 @@ import { handleChatSeedPut } from "./chat-seed-routes.js";
 import { CHAT_SESSIONS_VIEW, handleChatSessionList } from "./chat-session-routes.js";
 import { pushTierToGateway } from "./entitlements-writer.js";
 import { isExecutedDirectly } from "./entrypoint.js";
-import { createSandboxEventBus, type SandboxEventBus } from "./event-bus.js";
+import { type BusEvent, createSandboxEventBus, type SandboxEventBus } from "./event-bus.js";
 import { type EvidenceRef, EvidenceStore } from "./evidence-store.js";
 import { listFilesystems } from "./filesystems.js";
 import { type GatewayGraphAddress, gatewayRequestFacts, sessionIsOnGraph } from "./gateway-request.js";
@@ -133,6 +134,11 @@ import { createPhanesPrivacyRetirementHandler, PhanesPrivacyEpochGate } from "./
 import { resolveRuntimeBundleDescriptor, SOPHIA_AGENT_RUNTIME_BUNDLE_ID } from "./runtime-bundles.js";
 import { ALL_STATES, type SandboxState, SandboxStore } from "./sandbox-store.js";
 import { SessionStore } from "./session-store.js";
+import {
+	handleSessionThreadLookup,
+	handleSessionThreadMessage,
+	type SessionThreadRouteDeps,
+} from "./session-thread-route.js";
 import {
 	buildDefaultMnemosyneDescriptor,
 	type MnemosyneRequestOptions,
@@ -193,6 +199,7 @@ import {
 	serializeAgentRunProvenance,
 	serializeRunStartedProvenance,
 } from "./workflow/provenance.js";
+import { currentRecordsEpoch, recordsLaneStampAtStart, runRecordsEligible } from "./workflow/records-lane.js";
 import {
 	getWorkflow,
 	listWorkflows,
@@ -211,6 +218,7 @@ import { projectJournalEvent, RunTelemetryEmitter, type TelemetryEvent } from ".
 import {
 	parseMaybeJson,
 	projectAgentSession,
+	projectAgentSessionBudget,
 	projectAgentSessionControlMutation,
 	projectAgentSessionDocumentBackend,
 	projectAgentSessionDocumentOp,
@@ -252,7 +260,7 @@ import {
 } from "./workflow/script-hoja-swarm.js";
 import { annotateTranscriptTimestamps, canonicalTranscript } from "./workflow/session-transcript.js";
 import { startHostedSiteEffectWorkerFromEnv } from "./workflow/site-effect-hosted.js";
-import type { AgentNodeResult, NodeRunner, RunRecord } from "./workflow/types.js";
+import type { AgentNodeResult, AgentNodeSpec, NodeRunner, RunRecord } from "./workflow/types.js";
 import { mintRunUri, mintWorkflowUri } from "./workflow/vocab.js";
 import { withJournal } from "./workflow/with-journal.js";
 import {
@@ -557,6 +565,12 @@ const PORT = parseInt(process.env.PORT ?? "3456", 10);
  */
 const BIND_HOST = process.env.CHOREOGRAPH_BIND_HOST?.trim() || "0.0.0.0";
 const DATA_DIR = process.env.DATA_DIR ?? "/app/.data";
+/** How long a Session's events are kept (docs/agent-session-contract.md, 7.1); pruned hourly. Default 7 days. */
+function sessionEventRetentionMs(env: NodeJS.ProcessEnv = process.env): number {
+	const value = Number(env.CHOREOGRAPH_SESSION_EVENT_RETENTION_MS);
+	return Number.isFinite(value) && value > 0 ? value : 7 * 24 * 60 * 60_000;
+}
+const SESSION_EVENT_PRUNE_INTERVAL_MS = 60 * 60_000;
 /** How often unclaimed and orphaned chat seeds are reaped. */
 const CHAT_SEED_REAP_INTERVAL_MS = 10 * 60_000;
 const DB_PATH = `${DATA_DIR}/sandbox-mgmt.sqlite`;
@@ -902,6 +916,23 @@ function sendEvidence(response: ServerResponse, method: string, blob: { ref: Evi
 	response.setHeader("vary", "authorization");
 	response.setHeader("x-content-type-options", "nosniff");
 	response.end(method === "HEAD" ? undefined : blob.body);
+}
+
+/** Record one sandbox event of a workflow agent node in its Session's durable event log, as its own generation's. */
+async function mirrorWorkflowSessionEvent(
+	runtime: WorkflowRuntimeStore,
+	spec: AgentNodeSpec,
+	event: BusEvent,
+): Promise<void> {
+	if (!spec.sessionId) return;
+	const semanticEvent = mirrorAgentSessionEvent(event, spec);
+	if (!semanticEvent) return;
+	await runtime.appendAgentSessionEventForGeneration(
+		spec.sessionId,
+		spec.sandboxGeneration ?? 0,
+		spec.invocationId ?? `${spec.sessionId}:generation:${String(spec.sandboxGeneration ?? 0)}`,
+		semanticEvent,
+	);
 }
 
 async function drainLiveAgentCommands(
@@ -2829,6 +2860,66 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		return;
 	}
 
+	// POST /api/agent-sessions — a chat thread's message: create or continue the thread's Session.
+	// GET /api/agent-sessions/thread — find a thread's Session, sending nothing. (docs/agent-session-contract.md, 3)
+	if (
+		(method === "POST" && pathname === "/api/agent-sessions") ||
+		(method === "GET" && pathname === "/api/agent-sessions/thread")
+	) {
+		span?.updateName(`${method} ${pathname}`);
+		const ownerUserId = await requireAuthenticatedOwner(request, response, { coded: true });
+		if (!ownerUserId) return;
+		const authContext = resolveHostedAuthContext(request.headers);
+		let address: GatewayGraphAddress | undefined;
+		try {
+			address = gatewayRequestFacts(request, authContext).address;
+		} catch (error) {
+			if (error instanceof InvocationFault) {
+				sendJson(response, error.status, { error: error.message, code: error.code });
+				return;
+			}
+			throw error;
+		}
+		const delegationSecret = process.env.CHOREOGRAPH_GATEWAY_HUMAN_DELEGATION_SECRET?.trim();
+		const caller = resolveWorkflowCallerContext({
+			authMethod: authContext?.method ?? "delegated_bearer",
+			ownerUserId,
+			triggerAdapter: firstHeaderValue(request.headers["x-sophia-trigger-adapter"])?.trim(),
+			humanDelegation: firstHeaderValue(request.headers["x-sophia-human-delegation"])?.trim(),
+			humanDelegationSecret: delegationSecret,
+			actorRef: canonicalActorRef(ownerUserId),
+			graphOwnerPrincipal: address?.graphOwnerPrincipal ?? canonicalActorRef(ownerUserId),
+		});
+		const deps: SessionThreadRouteDeps = {
+			runtime: ctx.runtime,
+			dispatch: (inner, innerResponse) => routeRequest(inner, innerResponse, ctx),
+			ownerUserId,
+			...(address ? { address } : {}),
+			callerIsOwner: caller.authMethod === "owner",
+			// A bearer the gateway resolved is the person themself; only the door's path needs the proof.
+			ownerProofConfigured: authContext?.method !== "internal_service" || Boolean(delegationSecret),
+		};
+		let body: unknown;
+		if (method === "POST") {
+			try {
+				body = await readJsonBody(request);
+			} catch (error) {
+				if (error instanceof BadRequestError) {
+					sendJson(response, 400, { error: error.message, code: "request_invalid" });
+					return;
+				}
+				throw error;
+			}
+		}
+		response.setTimeout(0);
+		const answer =
+			method === "POST"
+				? await handleSessionThreadMessage(request, body, deps)
+				: await handleSessionThreadLookup(url, deps);
+		sendJson(response, answer.status, answer.body);
+		return;
+	}
+
 	// GET /api/agent-sessions/:sessionId — read the collaborative session document.
 	const agentSessionSchedulesMatch = pathname.match(
 		/^\/api\/agent-sessions\/([^/]+)\/schedules(?:\/([^/]+))?(?:\/cancel)?$/,
@@ -2962,6 +3053,21 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			? request.headers["last-event-id"][0]
 			: request.headers["last-event-id"];
 		const since = resolveAgentSessionSinceCursor(url.searchParams.get("since"), lastEventId);
+		// A resume point some of whose following events were pruned has expired (docs/agent-session-contract.md, 7.1):
+		// both forms answer 410 before any event, with where the stream now starts and ends.
+		if (since >= 0) {
+			const bounds = await ctx.runtime.readAgentSessionEventBounds(sessionId);
+			if (bounds && since + 1 < bounds.oldestSeq) {
+				sendJson(response, 410, {
+					error: "events after this resume point are past their retention; rebuild from the session and resume from headSeq",
+					code: "resume_point_expired",
+					oldestSeq: bounds.oldestSeq,
+					headSeq: bounds.headSeq,
+					retentionMs: sessionEventRetentionMs(),
+				});
+				return;
+			}
+		}
 		if (request.headers.accept?.includes("text/event-stream")) {
 			response.setTimeout(0);
 			startAgentSessionSseStream(request, response, ctx.runtime, sessionId, since);
@@ -3174,6 +3280,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		const allowed = new Set<AgentSessionCommandName>([
 			"prompt",
 			"follow_up",
+			"chime",
+			"cancel",
 			"steer",
 			"abort",
 			"goal.get",
@@ -3187,13 +3295,28 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			return;
 		}
 		if (
-			(name === "prompt" || name === "follow_up" || name === "steer") &&
+			(name === "prompt" || name === "follow_up" || name === "chime" || name === "steer") &&
 			(typeof payload.text !== "string" || !payload.text.trim())
 		) {
 			sendJson(response, 400, { error: `${name} requires payload.text` });
 			return;
 		}
-		if (refuseViewerSessionAct(response, session, name === "abort" ? "stop" : "speak", addressed.role)) return;
+		if (
+			refuseViewerSessionAct(
+				response,
+				session,
+				name === "abort" || name === "cancel" ? "stop" : "speak",
+				addressed.role,
+			)
+		) {
+			return;
+		}
+		// A cancel ends the running turn (docs/agent-session-contract.md, section 4). With nothing running it is a
+		// no-op, answered as one and recorded as nothing, so a chat edge can tell it from a refusal.
+		if (name === "cancel" && !(await ctx.runtime.agentSessionTurnRunning(sessionId))) {
+			sendJson(response, 200, { command: null, duplicate: false, nothingRunning: true, code: "nothing_running" });
+			return;
+		}
 		// What the person has open travels as the turn's own part (D5): kept in the durable command beside the text,
 		// rendered for the model when the host delivers the turn, never into the transcript.
 		try {
@@ -3228,7 +3351,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				throw error;
 			}
 		}
-		if (name === "prompt" || name === "follow_up" || name === "steer") {
+		if (name === "prompt" || name === "follow_up" || name === "chime" || name === "steer") {
 			const refusal = await creditRefusalForCommand(ctx, ownerUserId, session, commandId);
 			if (refusal) {
 				sendJson(response, 402, refusal);
@@ -3243,6 +3366,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				name: name as AgentSessionCommandName,
 				payload,
 				now: Date.now(),
+				// Anyone in the room may chime or cancel (docs/agent-session-contract.md, section 5): no driver lease.
+				...(name === "chime" || name === "cancel" ? { requireDriver: false } : {}),
 			});
 			if (!submitted) {
 				sendJson(response, 404, { error: "Agent session not found" });
@@ -3355,6 +3480,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			documentChangeId: documentBackend.changeId,
 			documentOps: documentOps.map(projectAgentSessionDocumentOp),
 			events: events.map(projectAgentSessionEvent),
+			budget: projectAgentSessionBudget(await ctx.runtime.readAgentSessionBudgetSnapshot(sessionId)),
 		});
 		return;
 	}
@@ -4079,6 +4205,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				payload: { workflowName: entry.compiled.meta.name },
 			});
 
+			// The owner's consent to file this run's records is the lane this Compute process holds as the run starts.
+			const runRecordsStamp = recordsLaneStampAtStart(Boolean(graphEmporiumIngestUrl));
 			// ── Journal: open the run header + run_started (non-fatal). The journal
 			// is the source of truth; a hiccup here must never sink a good run.
 			try {
@@ -4093,7 +4221,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				await ctx.journal.appendEvent(runId, {
 					type: "run_started",
 					ts: startedAt,
-					payload: { workflowName: entry.compiled.meta.name },
+					// Whether this run's records may ever be filed (`records-lane.ts`): decided now, never later.
+					payload: { workflowName: entry.compiled.meta.name, recordsLane: runRecordsStamp },
 				});
 			} catch (err) {
 				console.error(`[workflow] journal createRun failed for ${runId}: ${String(err)}`);
@@ -4296,14 +4425,15 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 								);
 							}
 						}
-						const semanticEvent = mirrorAgentSessionEvent(event, spec);
-						if (!semanticEvent) return;
-						await ctx.runtime.appendAgentSessionEventForGeneration(
-							spec.sessionId,
-							spec.sandboxGeneration ?? 0,
-							spec.invocationId ?? `${spec.sessionId}:generation:${String(spec.sandboxGeneration ?? 0)}`,
-							semanticEvent,
-						);
+						await mirrorWorkflowSessionEvent(ctx.runtime, spec, event);
+					},
+					// A headed chat's body stays up after its first answer: the turns of the commands that continue it on
+					// this materialization are recorded the same way (the mirror only: the run itself has ended).
+					onResidentEvent: async ({ spec, event }) => {
+						if ("category" in event && event.category === "execution" && event.type === "compute.cell") {
+							return;
+						}
+						await mirrorWorkflowSessionEvent(ctx.runtime, spec, event);
 					},
 				},
 				ctx.journal,
@@ -4370,6 +4500,25 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			const stampedRunner: NodeRunner = workspaceChatHost
 				? (spec) => provenanceRunner(stampWorkspaceChatSpec(spec, workspaceChatHost))
 				: provenanceRunner;
+			// A chat thread's opening message (the create-or-continue route built this request itself, so only it carries
+			// a stamp): its first headed node is the thread's Session, its first turn names the opening command, and its
+			// budget account opens from the thread's budget (`session-thread.ts`).
+			const threadStamp = sessionThreadInvocations.get(request);
+			let threadStamped = false;
+			const threadRunner: NodeRunner = threadStamp
+				? (spec) => {
+						if (
+							!threadStamped &&
+							(spec.depth ?? 0) === 0 &&
+							(spec.sandboxGeneration ?? 0) === 0 &&
+							spec.interactionMode === "headed"
+						) {
+							threadStamped = true;
+							return stampedRunner({ ...spec, sessionThread: threadStamp });
+						}
+						return stampedRunner(spec);
+					}
+				: stampedRunner;
 
 			// ── The post-fan-out continuation. Both the sync and async modes call
 			// this; in async mode it runs AFTER the 202 has shipped (the response is
@@ -4381,7 +4530,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				// project onto the SSE `phase.entered`/`phase.exited`/`log` stream.
 				const run = await runWorkflow(
 					{
-						runNode: stampedRunner,
+						runNode: threadRunner,
 						...(runGraph ? { graph: runGraph } : {}),
 						runId,
 						now: () => Date.now(),
@@ -4459,7 +4608,14 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				// a gateway SPARQL reject must NOT turn a good run into a 500.
 				// ensureWorkflowDef is relocated to AFTER fan-out so a pre-fan-out
 				// SPARQL reject can't abort before any agent runs.
-				if (graph && hostWritesGraph && emporiumIngestUrl) {
+				// A run is filed through the lane only when it started under this process's consent (`records-lane.ts`).
+				const runRecordsFiled = runRecordsEligible(
+					runRecordsStamp,
+					currentRecordsEpoch(Boolean(emporiumIngestUrl)),
+				);
+				if (graph && hostWritesGraph && emporiumIngestUrl && !runRecordsFiled) {
+					console.warn(`[workflow] ${runId} started without the owner's consent to file records: none filed`);
+				} else if (graph && hostWritesGraph && emporiumIngestUrl) {
 					let emporiumRunIngestOk = false;
 					// ── ADDITIVE + FLAG-GATED: file the run via the emporium runs-ingest
 					// route INSTEAD of the direct wf: emit. Same NON-FATAL posture — a
@@ -5362,7 +5518,7 @@ function dynamicWorkflowSourceEnabled(): boolean {
 	return process.env.WORKFLOW_DYNAMIC_SOURCE === "1";
 }
 
-async function emitWorkflowAgentArtifactsBestEffort(args: {
+export async function emitWorkflowAgentArtifactsBestEffort(args: {
 	journal: JournalStore;
 	graph: GraphWriter;
 	graphId: string;
@@ -5391,9 +5547,12 @@ async function emitWorkflowAgentArtifactsBestEffort(args: {
 
 	if (emporiumIngestUrl) {
 		try {
-			const { request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, runId, {
+			// Only runs that started under this process's consent are in the window (`records-lane.ts`).
+			const { request, runs } = await foldOwnerGraphRunsToAgentSessionProjection(journal, runId, {
 				limit: readWorkflowSessionProjectionLimit(),
+				recordsEpoch: currentRecordsEpoch(true),
 			});
+			if (runs.length === 0) return;
 			const result = serviceAuth
 				? await postEmporiumIngest(emporiumIngestUrl, graphId, request, {
 						mode: "gateway",
@@ -5419,7 +5578,13 @@ async function emitWorkflowAgentArtifactsBestEffort(args: {
 
 	try {
 		const { sparql } = await foldRunToAgentBindings(journal, runId, opts);
-		await graph.sparqlUpdate(graphId, sparql);
+		// The wf↔agt binding edges (wf:Run wf:boundToAgent agt:Run, wf:AgentRun wf:boundToAgent agt:Turn) pair exactly
+		// the subjects the session projection already joins with its required agt:realizedBy (wf-agent-session-
+		// projection: "inverse reading of wf:Run wf:boundToAgent agt:Run"), and wf-agent-binding says to emit one
+		// direction only. In Emporium mode the projection is that direction; the fold still runs as the tripwire.
+		if (!emporiumIngestUrl) {
+			await graph.sparqlUpdate(graphId, sparql);
+		}
 	} catch (err) {
 		console.error(
 			`[workflow] WS-7 wf↔agt binding emit failed for ${runId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -5869,6 +6034,17 @@ export async function main() {
 		);
 	}, CHAT_SEED_REAP_INTERVAL_MS);
 	chatSeedReaper.unref?.();
+	// A Session's events are kept for the stated retention (docs/agent-session-contract.md, 7.1), each Session's
+	// newest kept for ever, so a resume point past it gets 410 resume_point_expired and its sequence never restarts.
+	const sessionEventPruner = setInterval(() => {
+		runtime.pruneAgentSessionEvents(Date.now() - sessionEventRetentionMs()).then(
+			(pruned) => {
+				if (pruned > 0) console.error(`[agent-sessions] pruned ${pruned} event(s) past retention`);
+			},
+			(error) => console.error("[agent-sessions] event prune failed", error),
+		);
+	}, SESSION_EVENT_PRUNE_INTERVAL_MS);
+	sessionEventPruner.unref?.();
 
 	// 5. Optional Phanes-only stage API. This is a separate Unix-domain
 	// listener with a dedicated token; it never shares the public TCP router.

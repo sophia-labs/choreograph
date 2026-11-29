@@ -202,6 +202,15 @@ export interface AgentSessionCommandPayloadsV1 {
 	follow_up: {
 		readonly text: string;
 	};
+	/** A message from someone who is not the driver: taken as its own turn, tagged with who spoke. */
+	chime: {
+		readonly text: string;
+		readonly speaker?: { readonly name: string };
+	};
+	/** End the running turn now (a person said stop); not queued behind it. */
+	cancel: {
+		readonly reason?: string;
+	};
 	abort: {
 		readonly reason?: string;
 	};

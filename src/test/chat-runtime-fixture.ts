@@ -258,6 +258,13 @@ export interface InvocationHarness {
 	readonly spawnRequests: readonly SpawnedRequest[];
 	/** POST /api/invocations as the person `owner-1` through the real router. */
 	post(body: unknown, headers?: Record<string, string>): Promise<{ statusCode: number; body: string; json: any }>;
+	/** Any method on any route as the person `owner-1` through the real router. */
+	call(
+		method: string,
+		url: string,
+		body?: unknown,
+		headers?: Record<string, string>,
+	): Promise<{ statusCode: number; body: string; json: any }>;
 	/** GET any route (`/api/workflows`, `/api/agent-sessions/<id>`, ...) as the person `owner-1` through the real router. */
 	get(url: string, headers?: Record<string, string>): Promise<{ statusCode: number; body: string; json: any }>;
 	/** A canonical workspace-chat invocation envelope in the graph `angels`. */
@@ -320,6 +327,8 @@ export function useInvocationHarness(
 		 * for a suite that needs a session to speak. It is written as `host-worker.mjs` and run by node directly.
 		 */
 		readonly workerSource?: string;
+		/** Give the spawner the runtime store, so a resident worker is sent the durable commands that continue it. */
+		readonly durableCommands?: boolean;
 	} = {},
 ): InvocationHarness {
 	const saved: Record<string, string | undefined> = {};
@@ -398,6 +407,7 @@ export function useInvocationHarness(
 				defaultTimeoutMs: 10_000,
 				eventBus,
 				chatSeeds: runtime,
+				...(options.durableCommands ? { workflowRuntime: runtime } : {}),
 				...(catalogue ? { modelCatalog: catalogue } : {}),
 			},
 		);
@@ -506,6 +516,7 @@ export function useInvocationHarness(
 		spawnRequests,
 		post: (body, headers = {}) => send("POST", "/api/invocations", body, { prefer: "respond-async", ...headers }),
 		get: (url, headers = {}) => send("GET", url, undefined, headers),
+		call: (method, url, body, headers = {}) => send(method, url, body, headers),
 		chat(id, input = {}) {
 			return {
 				schema: INVOCATION_ENVELOPE_SCHEMA,

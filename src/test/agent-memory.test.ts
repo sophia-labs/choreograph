@@ -110,6 +110,38 @@ describe("Sophia Agent memory", () => {
 			"session projection must not embed CAS bytes",
 		);
 
+		// Two results of one resident body can be committed together (its first answer by the node runner, the next
+		// command's by the host); both used to read the same latest checkpoint and the second was refused (2026-11-28).
+		const commitAt = (workerSequence: number) =>
+			memory.commitPrimeState({
+				ownerPrincipal: "user:test",
+				graphId: "g1",
+				agentSession: document.meaningfulObjects.agentSession,
+				state: primeState({
+					sessionId: spec.sessionId!,
+					sandboxId: "sandbox-0",
+					generation: 0,
+					runtimeBindingDigest: spec.runtimeBindingDigest!,
+					ontologyBindingDigest: spec.ontologyBindingDigest!,
+					workerSequence,
+					largeValue: `turn-${String(workerSequence)}`,
+				}),
+				runtimeBundle: spec.runtime!.bundle,
+				causationId: `command.result:sandbox-0:0:${String(workerSequence)}`,
+			});
+		const together = await Promise.allSettled([commitAt(30), commitAt(31)]);
+		assert.deepEqual(
+			together.map((outcome) => outcome.status),
+			["fulfilled", "fulfilled"],
+		);
+		const latest = await runtime.readLatestAgentCheckpoint(spec.sessionId!);
+		assert.equal(latest?.manifest.workerSequence, 31);
+		assert.equal(latest?.manifest.sessionSequence, 2);
+		// A state that arrives after a newer one of the same body is contained in it: superseded, not refused.
+		const late = await commitAt(29);
+		assert.equal(late.object.objectId, latest?.object.objectId);
+		assert.equal((await runtime.readLatestAgentCheckpoint(spec.sessionId!))?.manifest.sessionSequence, 2);
+
 		await runtime.transitionAgentMaterialization(spec.sessionId!, 0, {
 			activationId: "activation-0",
 			from: "running",

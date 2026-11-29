@@ -86,12 +86,36 @@ export interface CommitPrimeStateInput {
  * whose identity carries lineage, incarnation, compatibility, and causation.
  */
 export class AgentMemory {
+	/** One commit at a time per Session: each reads the latest checkpoint and appends the next. */
+	readonly #commits = new Map<string, Promise<unknown>>();
+
 	constructor(
 		private readonly content: SophiaContentStore,
 		private readonly repository: AgentCheckpointRepository,
 	) {}
 
+	/**
+	 * Commit a Prime body's state as the Session's next checkpoint. Commits for one Session are serialized: two results
+	 * of one body (a resident's first answer, committed by its node runner, and the next command's, committed by the
+	 * host) can arrive together, and both read the same latest checkpoint, so the second was refused ("Checkpoint
+	 * sequence did not advance") and its message failed (2026-11-28, two messages to a sleeping chat). A state of the
+	 * same generation that is not newer than the latest checkpoint is already contained in it (the body's transcript
+	 * only grows): it is superseded, and the latest checkpoint is returned instead of a refusal that would fault the
+	 * activation.
+	 */
 	async commitPrimeState(input: CommitPrimeStateInput): Promise<AgentCheckpointCommitV2> {
+		const key = input.state.sessionId;
+		const previousCommit = this.#commits.get(key) ?? Promise.resolve();
+		const mine = previousCommit.catch(() => undefined).then(() => this.#commitPrimeState(input));
+		this.#commits.set(key, mine);
+		try {
+			return await mine;
+		} finally {
+			if (this.#commits.get(key) === mine) this.#commits.delete(key);
+		}
+	}
+
+	async #commitPrimeState(input: CommitPrimeStateInput): Promise<AgentCheckpointCommitV2> {
 		validateMeaningfulObjectRef(input.agentSession, "agent-session");
 		validatePrimeStateShape(input.state);
 		if (input.state.sessionId !== input.agentSession.objectId) {
@@ -103,7 +127,10 @@ export class AgentMemory {
 			input.state.generation === previous.manifest.generation &&
 			input.state.workerSequence <= previous.manifest.workerSequence
 		) {
-			throw new AgentMemoryFault("Agent checkpoint sequence must advance monotonically");
+			if (input.state.sandboxId !== previous.manifest.sandboxId) {
+				throw new AgentMemoryFault("Agent checkpoint sequence must advance monotonically");
+			}
+			return previous;
 		}
 		if (previous && input.state.generation < previous.manifest.generation) {
 			throw new AgentMemoryFault("Agent checkpoint generation cannot move backwards");

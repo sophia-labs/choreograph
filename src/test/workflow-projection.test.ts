@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { assertAgentSparql, mintStandaloneAgentId } from "../agent-subject/agent-ontology.js";
+import { emitWorkflowAgentArtifactsBestEffort } from "../orchestrator.js";
+import type { GraphWriter } from "../workflow/graph-writer.js";
 import { JournalStore } from "../workflow/journal-store.js";
 import {
 	foldOwnerGraphRunsToAgentSessionProjection,
@@ -35,7 +37,11 @@ function tmpJournal(): { journal: JournalStore; dir: string } {
 }
 
 /** Seed a journal with a complete 2-node run (1 map + 1 synth). */
-async function seedRun(journal: JournalStore, runId: string): Promise<void> {
+async function seedRun(
+	journal: JournalStore,
+	runId: string,
+	recordsLane?: { readonly epoch: string | null },
+): Promise<void> {
 	const mapAgentId = MAP_AGENT_ID;
 	const synthAgentId = SYNTH_AGENT_ID;
 
@@ -46,7 +52,11 @@ async function seedRun(journal: JournalStore, runId: string): Promise<void> {
 		owner_user_id: "owner-1",
 		started_at: 1000,
 	});
-	await journal.appendEvent(runId, { type: "run_started", ts: 1000 });
+	await journal.appendEvent(runId, {
+		type: "run_started",
+		ts: 1000,
+		...(recordsLane ? { payload: { workflowName: "graph-survey-synthesize", recordsLane } } : {}),
+	});
 	await journal.appendEvent(runId, {
 		type: "phase_entered",
 		ts: 1000,
@@ -235,6 +245,66 @@ describe("foldRunToProvenance", () => {
 		journal.close();
 	});
 
+	// The ENGINE seat's claim (2026-11-28): with Emporium ingest, the wf↔agt binding edges are redundant with the
+	// session projection's agt:realizedBy, so a consented local run need not write them by sparql_update.
+	it("the session projection's agt:realizedBy pairs exactly the subjects every wf:boundToAgent edge does", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-pairs");
+		const { sparql } = await foldRunToAgentBindings(journal, "wfr-pairs");
+		const bindings = [...sparql.matchAll(/<([^>]+)> wf:boundToAgent <([^>]+)> \./g)]
+			.map((match) => `${match[2]} <- ${match[1]}`)
+			.sort();
+		const { request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-pairs", { limit: 10 });
+		const records = (request.payload as { records: Array<{ localId: string; realizedBy?: string }> }).records;
+		const realized = records
+			.filter((record) => typeof record.realizedBy === "string")
+			.map((record) => `${record.localId} <- ${record.realizedBy}`)
+			.sort();
+		assert.equal(bindings.length, 4);
+		assert.deepEqual(realized, bindings);
+	});
+
+	it("files no sparql_update for its agent records in Emporium mode, and both folds in direct mode", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-modes");
+		const updates: string[] = [];
+		const graph = {
+			async sparqlUpdate(_graphId: string, sparql: string) {
+				updates.push(sparql);
+			},
+		} as unknown as GraphWriter;
+		const quiet = console.error;
+		console.error = () => {};
+		try {
+			await emitWorkflowAgentArtifactsBestEffort({
+				journal,
+				graph,
+				graphId: "g1",
+				runId: "wfr-modes",
+				// Nothing listens here: the ingest fails, non-fatally, and no write falls back to sparql_update.
+				emporiumIngestUrl: "http://127.0.0.1:9",
+				serviceAuth: undefined,
+			});
+			assert.deepEqual(updates, []);
+			await emitWorkflowAgentArtifactsBestEffort({
+				journal,
+				graph,
+				graphId: "g1",
+				runId: "wfr-modes",
+				serviceAuth: undefined,
+			});
+		} finally {
+			console.error = quiet;
+		}
+		assert.equal(updates.length, 2);
+		assert.match(updates[0]!, /a agt:Session/);
+		assert.match(updates[1]!, /wf:boundToAgent/);
+	});
+
 	it("foldRunToAgentBindings emits wf:boundToAgent edges as a separate binding artifact", async () => {
 		const { journal, dir } = tmpJournal();
 		after(() => rmSync(dir, { recursive: true, force: true }));
@@ -322,6 +392,36 @@ describe("foldRunToProvenance", () => {
 		assert.equal(turn.realizedBy, "urn:sophia:wf-run:wfr-project:agent:map-d1");
 		assert.equal(turn.turnGrain, "node");
 		assert.deepEqual(turn.usedTool, [`urn:sophia:agent:${cheapAgent}:tool:remember`]);
+		journal.close();
+	});
+
+	// The CLI seat's finding (2026-11-29): with records declined, a reply filed nothing, as it should; then the owner
+	// consented, one more reply was made, and the window filed both runs. A run is filed only under the consent it
+	// started with (`records-lane.ts`).
+	it("files only runs that started under this process's consent, never one from before it", async () => {
+		const { journal, dir } = tmpJournal();
+		after(() => rmSync(dir, { recursive: true, force: true }));
+		await journal.init();
+		await seedRun(journal, "wfr-declined", { epoch: null });
+		await seedRun(journal, "wfr-earlier-consent", { epoch: "rle-earlier" });
+		await seedRun(journal, "wfr-unstamped");
+		await seedRun(journal, "wfr-consented", { epoch: "rle-now" });
+		const { runs, request } = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-consented", {
+			limit: 100,
+			recordsEpoch: "rle-now",
+		});
+		assert.deepEqual(
+			runs.map((run) => run.runId),
+			["wfr-consented"],
+		);
+		const anchors = request.payload.records.filter((r) => r.kind === "WorkflowRunAnchor").map((r) => r.localId);
+		assert.deepEqual(anchors, ["urn:sophia:wf-run:wfr-consented"]);
+		const declined = await foldOwnerGraphRunsToAgentSessionProjection(journal, "wfr-declined", {
+			limit: 100,
+			recordsEpoch: null,
+		});
+		assert.equal(declined.runs.length, 0);
+		assert.equal(declined.request.payload.records.length, 0);
 		journal.close();
 	});
 
