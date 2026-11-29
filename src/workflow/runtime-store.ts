@@ -9300,9 +9300,55 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			args: [sessionId],
 		});
 		const latest = latestResult.rows[0] ? rowToAgentMaterialization(latestResult.rows[0]) : undefined;
-		if (endedAgentSessionReason(latest)) return "ended";
+		// A body that finished without passivating (a headless one, a closed headed one) is never revived.
+		if (endedAgentSessionReason(latest) || latest?.state === "completed") return "ended";
 		if (latest?.state === "passivated") return "passivated";
 		return "live";
+	}
+
+	/** The oldest and newest event sequence a Session still holds (null when it holds none). */
+	async readAgentSessionEventBounds(sessionId: string): Promise<{ oldestSeq: number; headSeq: number } | null> {
+		const result = await this.read({
+			sql: "SELECT MIN(seq) AS oldest, MAX(seq) AS head FROM agent_session_events WHERE session_id = ?",
+			args: [sessionId],
+		});
+		const row = result.rows[0];
+		if (!row || row.head === null || row.head === undefined) return null;
+		return { oldestSeq: Number(row.oldest), headSeq: Number(row.head) };
+	}
+
+	/**
+	 * Prune every Session's events written before `before` (docs/agent-session-contract.md, section 7.1), keeping
+	 * each Session's newest event so its sequence never restarts. Returns how many were pruned.
+	 */
+	async pruneAgentSessionEvents(before: number): Promise<number> {
+		const result = await this.write(
+			{
+				sql: `DELETE FROM agent_session_events
+				       WHERE ts < ?
+				         AND seq < (SELECT MAX(newest.seq) FROM agent_session_events AS newest
+				                     WHERE newest.session_id = agent_session_events.session_id)`,
+				args: [before],
+			},
+			"UPSERT",
+		);
+		return Number((result as { rowsAffected?: number }).rowsAffected ?? 0);
+	}
+
+	/**
+	 * Whether a turn is running in a Session now: a message delivered to its body and not yet answered, or its
+	 * invocation's own first message still unanswered.
+	 */
+	async agentSessionTurnRunning(sessionId: string): Promise<boolean> {
+		const delivered = await this.read({
+			sql: `SELECT 1 FROM agent_session_commands
+			       WHERE session_id = ? AND state = 'delivered' AND name IN ('prompt', 'follow_up', 'chime', 'steer')
+			       LIMIT 1`,
+			args: [sessionId],
+		});
+		if (delivered.rows[0]) return true;
+		const session = await this.readAgentSession(sessionId);
+		return session?.status === "running";
 	}
 
 	/** The client holding a Session's driver lease, or null. */

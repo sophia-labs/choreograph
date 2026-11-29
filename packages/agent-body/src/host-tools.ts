@@ -64,6 +64,8 @@ interface Binding {
 export interface TerminalState {
 	signaled: boolean;
 	output?: string;
+	/** The outcome the agent named in its `done` call, when it named one (it wins over any marker in the text). */
+	outcome?: "reply" | "no_reply" | "needs_person";
 	structuredOutput?: unknown;
 }
 
@@ -94,6 +96,7 @@ export async function createHostToolSurface(request: AgentSpawnRequest, bridge: 
 			terminal.signaled = false;
 			delete terminal.output;
 			delete terminal.structuredOutput;
+			delete terminal.outcome;
 		},
 	};
 }
@@ -222,11 +225,20 @@ function terminalTool(request: AgentSpawnRequest, state: TerminalState): ToolDef
 		name: "done",
 		label: "Finish the task",
 		description: "Call this once the task is complete, with the complete final result.",
-		parameters: Type.Object({ summary: Type.String({ description: "The complete final result for the caller." }) }),
+		parameters: Type.Object({
+			summary: Type.String({ description: "The complete final result for the caller." }),
+			outcome: Type.Optional(
+				Type.Union([Type.Literal("reply"), Type.Literal("no_reply"), Type.Literal("needs_person")], {
+					description:
+						"In a conversation: reply (say the summary), no_reply (nothing needs saying), needs_person (a person must decide; the summary says what).",
+				}),
+			),
+		}),
 		executionMode: "sequential",
 		execute: async (_toolCallId, params) => {
 			state.signaled = true;
 			state.output = params.summary;
+			if (params.outcome) state.outcome = params.outcome;
 			return receipt("Result accepted. The host ends this activity here; nothing more is needed.", {
 				terminal: true,
 				disposition: "accepted",

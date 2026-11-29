@@ -176,6 +176,8 @@ export interface AgentSpawnResult {
 	status: "terminated" | "truncated" | "error";
 	output: string;
 	turns: number;
+	/** A completed message's outcome (docs/agent-session-contract.md, section 7): reply, no_reply or needs_person. */
+	outcome?: "reply" | "no_reply" | "needs_person";
 	messages?: unknown[];
 	/** Total LLM tokens across the run (sum of assistant message usage). */
 	tokens?: number;
@@ -210,9 +212,23 @@ export type SandboxEvent =
 	| { type: "tool_result"; gate: string; result: string; is_error: boolean; cell_ref?: string }
 	| { type: "steer"; text: string; command_id?: string; client_id?: string }
 	| { type: "turn_end"; turn: number; command_id?: string }
-	| { type: "done"; output: string; command_id?: string; usage?: TurnUsageV1 }
-	| { type: "truncated"; output: string; turns: number; command_id?: string; usage?: TurnUsageV1 }
-	| { type: "error"; message: string; command_id?: string; usage?: TurnUsageV1 }
+	| {
+			type: "done";
+			output: string;
+			command_id?: string;
+			usage?: TurnUsageV1;
+			outcome?: "reply" | "no_reply" | "needs_person";
+			outcome_source?: "call" | "marker";
+	  }
+	| {
+			type: "truncated";
+			output: string;
+			turns: number;
+			command_id?: string;
+			usage?: TurnUsageV1;
+			dimension?: "message_turns";
+	  }
+	| { type: "error"; message: string; command_id?: string; usage?: TurnUsageV1; code?: string }
 	| PrimeSemanticEvent;
 
 export interface PrimeSemanticEvent {

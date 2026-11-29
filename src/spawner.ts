@@ -4144,6 +4144,11 @@ export class SandboxSpawner {
 					process.env.OPENROUTER_API_KEY,
 					this.openRouterUserInferenceEnabled,
 				);
+				// No key for the provider itself: refuse before anything is reserved or sent, in words a chat edge maps
+				// (`turnFailureCode`). An injected proxy (a test's) is its own judge.
+				if (!selectedCredential.apiKey && this.llmProxy === proxyLlmRequest) {
+					throw new Error("model_key_missing: no model key is set up on this host");
+				}
 			}
 			const workflowRuntime = this.workflowRuntime;
 			const reservationInput: ReserveAgentSessionInferenceBudgetInput = {
@@ -8262,11 +8267,26 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 		case "turn.completed":
 			return { type: "turn_end", turn: Number(payload.turn), ...commandOf(message) };
 		case "turn.failed":
-			return { type: "error", message: String(payload.message), ...commandOf(message) };
+			return {
+				type: "error",
+				message: String(payload.message),
+				...(typeof payload.code === "string" ? { code: payload.code } : {}),
+				...commandOf(message),
+			};
 		case "message.delta":
 			return { type: "text", content: String(payload.delta) };
 		case "message.completed":
-			return { type: "done", output: String(payload.output), ...commandOf(message) };
+			return {
+				type: "done",
+				output: String(payload.output),
+				...(payload.outcome === "reply" || payload.outcome === "no_reply" || payload.outcome === "needs_person"
+					? { outcome: payload.outcome }
+					: {}),
+				...(payload.outcomeSource === "call" || payload.outcomeSource === "marker"
+					? { outcome_source: payload.outcomeSource }
+					: {}),
+				...commandOf(message),
+			};
 		case "reasoning.delta":
 			return { type: "thinking", content: String(payload.delta) };
 		case "tool.started":
@@ -8292,6 +8312,7 @@ function primeWorkerEventToSandboxEvent(message: PrimeWorkerEventV1, request: Ag
 				type: "truncated",
 				output: String(payload.output),
 				turns: Number(payload.turns),
+				...(payload.dimension === "message_turns" ? { dimension: "message_turns" as const } : {}),
 				...commandOf(message),
 			};
 		case "goal.updated":

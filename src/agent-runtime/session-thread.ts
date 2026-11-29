@@ -31,10 +31,17 @@ export interface SessionThreadContextMessageV1 {
 export type SessionThreadMessageKind = "prompt" | "chime";
 
 /** Who said a message and what was said around it: testimony, never authority. */
+/** Who speaks: a person, or an Agent (its IRI beside its name). */
+export interface SessionThreadSpeakerV1 {
+	readonly name: string;
+	readonly kind?: "person" | "agent";
+	readonly agentUri?: string;
+}
+
 export interface SessionThreadTurnV1 {
 	readonly clientId: string;
 	readonly kind: SessionThreadMessageKind;
-	readonly speaker?: { readonly name: string };
+	readonly speaker?: SessionThreadSpeakerV1;
 	readonly context?: readonly SessionThreadContextMessageV1[];
 	readonly eventId?: string;
 }
@@ -67,9 +74,11 @@ export interface SessionThreadMessageRequestV1 {
 	readonly agent: SessionThreadAgentRefV1;
 	readonly threadKey: string;
 	readonly clientId: string;
+	/** The person who started the thread and drives its sessions; default `clientId`. */
+	readonly driver?: string;
 	readonly commandId: string;
 	readonly text: string;
-	readonly speaker?: { readonly name: string };
+	readonly speaker?: SessionThreadSpeakerV1;
 	readonly eventId?: string;
 	readonly context?: readonly SessionThreadContextMessageV1[];
 	readonly modeIri?: string;
@@ -94,6 +103,7 @@ const REQUEST_FIELDS = new Set([
 	"agent",
 	"threadKey",
 	"clientId",
+	"driver",
 	"commandId",
 	"text",
 	"speaker",
@@ -164,16 +174,31 @@ export function sessionThreadAgentKey(ref: SessionThreadAgentRefV1): string {
 	return "builtin" in ref ? `builtin:${ref.builtin}` : `definition:${ref.definitionDocumentId}`;
 }
 
-function parseSpeaker(value: unknown): { name: string } | undefined {
+function parseSpeaker(value: unknown): SessionThreadSpeakerV1 | undefined {
 	if (value === undefined || value === null) return undefined;
-	if (!isRecord(value) || Object.keys(value).some((key) => key !== "name")) {
-		throw invalid("speaker must be {name}");
+	if (!isRecord(value) || Object.keys(value).some((key) => !["name", "kind", "agentUri"].includes(key))) {
+		throw invalid("speaker must be {name, kind?, agentUri?}");
 	}
 	const name = typeof value.name === "string" ? value.name.trim() : "";
 	if (!name || name.length > SPEAKER_NAME_MAX_CHARS) {
 		throw invalid(`speaker.name must be 1 to ${SPEAKER_NAME_MAX_CHARS} characters`);
 	}
-	return { name };
+	if (value.kind !== undefined && value.kind !== "person" && value.kind !== "agent") {
+		throw invalid("speaker.kind must be person or agent");
+	}
+	if (value.agentUri !== undefined && (value.kind !== "agent" || !isSessionThreadIdentifier(value.agentUri))) {
+		throw invalid("speaker.agentUri names an Agent speaker's IRI, with kind agent");
+	}
+	return {
+		name,
+		...(value.kind ? { kind: value.kind as "person" | "agent" } : {}),
+		...(value.agentUri ? { agentUri: value.agentUri as string } : {}),
+	};
+}
+
+/** Whether a message's speaker is an Agent: its message is always a chime, and it never drives. */
+export function speakerIsAgent(speaker: SessionThreadSpeakerV1 | undefined): boolean {
+	return speaker?.kind === "agent";
 }
 
 function parseContext(value: unknown): SessionThreadContextMessageV1[] | undefined {
@@ -237,6 +262,7 @@ export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRe
 		agent: parseSessionThreadAgentRef(body.agent),
 		threadKey: identifier(body.threadKey, "threadKey"),
 		clientId: identifier(body.clientId, "clientId"),
+		...(body.driver === undefined ? {} : { driver: identifier(body.driver, "driver") }),
 		commandId: identifier(body.commandId, "commandId"),
 		text,
 		...(speaker ? { speaker } : {}),
@@ -296,8 +322,9 @@ export function sessionThreadTurnOfPayload(
  */
 export function renderSessionThreadTurn(text: string, turn: SessionThreadTurnV1 | undefined): string {
 	if (!turn) return text;
-	const who =
+	const named =
 		turn.speaker && turn.speaker.name !== turn.clientId ? `${turn.speaker.name} (${turn.clientId})` : turn.clientId;
+	const who = speakerIsAgent(turn.speaker) ? `${named}, an agent,` : named;
 	const parts: string[] = [];
 	if (turn.context && turn.context.length > 0) {
 		parts.push(

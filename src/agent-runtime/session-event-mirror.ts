@@ -163,19 +163,38 @@ function eventMapping(
 			return {
 				type: "message.completed",
 				sourceType: source.type,
-				value: { output: source.output, ...commandOf(source), ...usageOf(source) },
+				value: {
+					output: source.output,
+					// A body that names no outcome (an older body, the hosted one) answered with a reply.
+					outcome: source.outcome ?? "reply",
+					outcomeSource: source.outcome_source ?? "marker",
+					...commandOf(source),
+					...usageOf(source),
+				},
 			};
 		case "truncated":
 			return {
 				type: "budget.exhausted",
 				sourceType: source.type,
-				value: { output: source.output, turns: source.turns, ...commandOf(source), ...usageOf(source) },
+				value: {
+					output: source.output,
+					turns: source.turns,
+					dimension: source.dimension ?? "message_turns",
+					code: "budget_exhausted",
+					...commandOf(source),
+					...usageOf(source),
+				},
 			};
 		case "error":
 			return {
 				type: "turn.failed",
 				sourceType: source.type,
-				value: { message: source.message, ...commandOf(source), ...usageOf(source) },
+				value: {
+					message: source.message,
+					code: turnFailureCode(source.code, source.message),
+					...commandOf(source),
+					...usageOf(source),
+				},
 			};
 		case "prime_event": {
 			if (source.name === "rlm_child_update") {
@@ -188,6 +207,40 @@ function eventMapping(
 			return { type, sourceType: `prime.${source.name}`, value: source.payload };
 		}
 	}
+}
+
+/** The closed list of `turn.failed` codes (docs/agent-session-contract.md, section 7). */
+export const TURN_FAILURE_CODES = [
+	"model_key_missing",
+	"model_refused",
+	"budget_exhausted",
+	"tool_not_served",
+	"session_ended",
+	"cancelled",
+	"internal",
+] as const;
+export type TurnFailureCode = (typeof TURN_FAILURE_CODES)[number];
+
+/**
+ * A failed turn's code, for a chat edge to say in plain words: the body's own when it names one of the list, else read
+ * from the failure's words (the host's refusals carry their reason as a prefix), else `internal`.
+ */
+export function turnFailureCode(named: string | undefined, message: string): TurnFailureCode {
+	if (named && (TURN_FAILURE_CODES as readonly string[]).includes(named)) return named as TurnFailureCode;
+	const text = message.toLowerCase();
+	if (text.startsWith("model_key_missing")) return "model_key_missing";
+	if (/budget_exhausted|budget is exhausted|budget cannot admit|token_budget_exhausted|credit/.test(text)) {
+		return "budget_exhausted";
+	}
+	if (/session_ended|agent session ended/.test(text)) return "session_ended";
+	if (/does not serve|not served|unknown tool|tool_not_served|tool \S+ is not (available|granted)/.test(text)) {
+		return "tool_not_served";
+	}
+	if (/^cancelled\b|aborted/.test(text)) return "cancelled";
+	if (/model call failed|provider|refus|content[_ ]filter|rate limit|\b[45]\d\d\b|stopped without/.test(text)) {
+		return "model_refused";
+	}
+	return "internal";
 }
 
 /**

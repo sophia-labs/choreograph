@@ -38,6 +38,30 @@ export async function* proxyMockModel(
 			yield* emitTextSequence("Mock sandbox text response.");
 			return;
 
+		// A slow answer (a test of ending a running turn): it waits, abortably, before it speaks. `mock:slow` waits
+		// 20 s, `mock:slow:<ms>` that long; the host's call abort ends the wait.
+		case modelName.startsWith("mock:slow") ? modelName : "\u0000": {
+			state.requestCount++;
+			const wait = Number(modelName.split(":")[2] ?? 20_000) || 20_000;
+			yield { type: "start" };
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, wait);
+				signal?.addEventListener("abort", () => {
+					clearTimeout(timer);
+					resolve();
+				});
+			});
+			if (signal?.aborted) {
+				yield { type: "error", reason: "aborted", errorMessage: "Cancelled.", usage: ZERO_USAGE };
+				return;
+			}
+			yield { type: "text_start", contentIndex: 0 };
+			yield { type: "text_delta", contentIndex: 0, delta: "Mock slow response." };
+			yield { type: "text_end", contentIndex: 0 };
+			yield { type: "done", reason: "stop", usage: ZERO_USAGE };
+			return;
+		}
+
 		case "mock:mnemosyne_search":
 			if (state.requestCount === 0) {
 				yield { type: "start" };

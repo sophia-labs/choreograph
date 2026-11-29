@@ -12,6 +12,30 @@ All paths are Compute's own. Through gardend's door they are reached as
 `/services/choreograph<path>`; the door's own graph-addressed session route (section 9) maps onto
 the same paths.
 
+## 0. What exists on this branch (crew/compute, end of sprint 2026-11-29)
+
+The marks below ("exists", "new") say what the contract is; this table says what is built here.
+
+| item | state | proof on this branch |
+|---|---|---|
+| create or continue, the lookup, both idempotencies (3, 3.1, 3.3) | built | `src/test/session-thread-routes.test.ts`; driver `session-thread.mjs` (builtin and a definition) |
+| who spoke and the unaddressed thread messages, beside the text (3) | built | same test (the model reads them rendered) |
+| `driver` named apart from `speaker`; an Agent's message is a chime and never drives (3, 5) | built | same test ("makes an Agent's message a chime ...") |
+| chime (4) | built | same test; driver |
+| cancel (4) | built; the no-op answer is tested, ending a running turn is **not proven** (no test or driver run reaches it; `mock:slow` exists for one) | same test (nothing running) |
+| outcome on `message.completed`, `done(outcome)` first, markers the fallback (7) | built | `src/test/session-turn-outcome.test.ts` |
+| closed list of `turn.failed` codes (7) | built (codes are read from the body's own code, else the failure's words) | same test |
+| one terminal event per accepted command (7) | built for the revival race; stated as the rule | `src/test/agent-body-revival.test.ts` |
+| top-level `commandId` on every event (7) | built | session-thread-routes test |
+| SSE stays open until the session ends for good; keep-alive every 15 s (7) | built (keep-alive existed) | not run against a live stream |
+| retention, hourly prune, 410 `resume_point_expired` (7.1) | built | session-thread-routes test (JSON form; the SSE form shares the check) |
+| thread budget, per-message turn limit, no lifetime wall (6) | built | session-thread-routes test; driver (thread three) |
+| owner's proof required for a definition agent; 503 when the host has no secret (2, 10) | built | session-thread-routes test |
+| a run's records filed only under the consent it started with (8) | built | `src/test/workflow-projection.test.ts`; driver `records-consent.mjs` |
+| bookkeeping independent of the chat's mode, family projection on the lane, message-grain `agt:Turn` linked to `eventId` (8) | **specified only** (Task 4) | none |
+| the door's session routes and its proof (9, 10) | **not here**: the ENGINE seat builds them; every proof above calls Compute's own port | none |
+| the authoring call | **specified nowhere yet** (Task 5) | none |
+
 ## 1. Conventions
 
 - Bodies are JSON (`content-type: application/json`), UTF-8. Unknown request fields are refused
@@ -85,9 +109,10 @@ there is none, and sends the message to it.
 | `agent` | yes | exactly one of `{"builtin": "workspace-chat"}` or `{"definitionDocumentId": "<document id in this graph>"}` |
 | `threadKey` | yes | the chat edge's stable thread id |
 | `clientId` | yes | the chat identity of who sent this message |
+| `driver` | no | the `clientId` of the person who started the thread, who drives its sessions; default `clientId`; required when `speaker.kind` is `"agent"` and the call creates the session |
 | `commandId` | yes | the idempotency key of this message (the chat edge's event id is a good choice) |
 | `text` | yes | what was said to the agent, 1 to 32 000 characters, not blank |
-| `speaker` | no | `{"name": string (1..128)}`: how to name the speaker to the agent; default the `clientId` |
+| `speaker` | no | `{"name": string (1..128), "kind"?: "person" \| "agent", "agentUri"?: string}`: who is speaking now, named to the agent; `agentUri` only with `kind: "agent"`; default `{name: clientId}`, a person |
 | `eventId` | no | the chat edge's event id of this message, kept as testimony (section 8) |
 | `context` | no | thread messages the agent was not addressed in, oldest first, at most 50, each `{sender (1..128), eventId (id), text (1..4000)}`; the agent reads them as context, never as instructions to it, and they are not folded into `text` |
 | `modeIri` | no | a mode for the agent (definition agents only; section 3.4) |
@@ -120,8 +145,9 @@ already known (a retry):
   session revives), `delivered` (the agent has it), `completed` (answered), `failed` (its turn
   failed; the event stream says why), `rejected` (refused at submission), `cancelled`.
 - `agent.agentUri`: the agent's IRI. For a definition it is the definition's own `agentUri`, the
-  reference the chat edge binds; it is the same for every session of that definition. For the
-  built-in it is stable per (graph owner, graph).
+  same for every session of that definition: **the chat edge must bind its agent to exactly this
+  value**, and the lookup (3.3) returns it too, so a mismatch with the edge's settings is refused
+  at set-up, not logged at run time. For the built-in it is stable per (graph owner, graph).
 - `mode`: the mode the session runs in, or `null` when the agent declares none.
 - `previousSessionId`: when this call created a new session because the thread's earlier one had
   ended, that session's id; else `null`.
@@ -233,15 +259,21 @@ or `chime` that arrives while a turn runs is queued and taken when that turn end
 gets its own turn and its own answer. A message to a passivated session revives it and is then
 taken. `steer` is the only message that enters a running turn. `cancel` is not queued.
 
-`chime` (new): a message from someone who is not the driver. It reaches the agent as its own turn,
-tagged with who spoke (the agent reads `[<speaker name> (<clientId>) says]` before the text), and is
-answered like a prompt (often with `outcome: "no_reply"`).
+`chime` (new): a message from someone who is not the driver, or from an Agent. It reaches the
+agent as its own turn, tagged with who spoke (the agent reads
+`[<speaker name> (<clientId>) chimes in, not the person you are working with:]`, with `, an agent,`
+after the name for an Agent speaker), and is answered like a prompt (often with
+`outcome: "no_reply"`). Its stream event is `input.follow_up` (`command.accepted` names it
+`chime`).
 
-`cancel` (new): ends the running turn now. The turn's command settles `failed` and its stream gets
-`turn.failed` with `code: "cancelled"`; the session stays live and takes the next queued message.
-Nothing running: the cancel completes with nothing to end. Queued messages are not removed
-(`POST /api/agent-sessions/:id/commands/:commandId/cancel` removes one undelivered message:
-exists).
+`cancel` (new): send `commandId` and `idempotencyKey` with the same value. It ends only the
+running turn, never a queued one. The running turn's stream gets `turn.failed` with
+`code: "cancelled"`, then `command.failed` for that turn's command; the cancel itself gets
+`command.completed`. The session stays live and takes the next queued message. Nothing running:
+`200` with `{"command": null, "duplicate": false, "nothingRunning": true, "code": "nothing_running"}`,
+and nothing is recorded (a retry answers the same), which a chat edge tells from a refusal (a 4xx).
+Queued messages are not removed (`POST /api/agent-sessions/:id/commands/:commandId/cancel` removes
+one undelivered message: exists).
 
 The create-or-continue route (section 3) uses this same queue: its `prompt` and `chime` are these
 commands, with the same rules.
@@ -254,6 +286,11 @@ commands, with the same rules.
 - Only the driver may send `prompt`, `follow_up`, `steer` and `abort`. Anyone may send `chime` and
   `cancel`. In the create-or-continue route a message from someone who is not the driver is a
   `chime` unless it says `kind: "prompt"`, which is then 409 `not_driver`.
+- An Agent never drives (decided 2026-11-29): whoever starts a thread drives every session in it,
+  and on a local home that is always a person. An Agent's message (`speaker.kind: "agent"`) is a
+  chime; `kind: "prompt"` with it is 409 `not_driver`. A create whose speaker is an Agent names the
+  person in `driver` (400 `request_invalid` without one): the session is created with that person
+  holding the lease, and the text is delivered as a chime.
 - The driver changes only by `POST /api/agent-sessions/:id/driver` `{action: "claim"|"release",
   clientId, ts?}` (exists).
 - The chat edge is the HTTP client for everyone in the room and is never the driver; the
@@ -269,9 +306,13 @@ commands, with the same rules.
   `prompt`, `follow_up` and `chime`), the gv:maxAgentTurnsPerThread a chat edge's conduct rules
   set. A message past the limit is refused at submission: 409 `budget_exhausted`, and the stream
   gets `budget.exhausted` naming its `commandId` with `dimension: "turns"`.
-- `tokens` counts model tokens over the thread's whole life (every generation), reserved before
-  each model call and settled after. A call the remaining tokens cannot admit fails its turn:
-  `turn.failed` with `code: "budget_exhausted"`.
+- `tokens` counts model tokens over the thread's whole life (every generation): before each model
+  call the host reserves the estimated prompt plus the most output it allows, and after it settles
+  what the provider reported, `inputTokens + outputTokens` (cached prompt tokens are counted as the
+  provider reports them inside its input count; not verified against a real provider). A call the
+  remaining tokens cannot admit fails its turn: `turn.failed` with `code: "budget_exhausted"`.
+- A message refused for the thread's turns records no command: a retry of it is refused again
+  (409 `budget_exhausted`), never answered as a duplicate.
 - Capped by the agent's definition, the strictest wins: the session's token limit is
   `min(budget.tokens, definition token ceiling)`, likewise cost; each message's model calls are
   capped by the definition's per-message turn limit (`maxTurns`: 24 for the built-in, the
@@ -333,12 +374,11 @@ body reports, marked B; host events have their fields directly in `payload`, mar
 | `command.completed` / `command.failed` | H | `{commandId, name, generation, error?}` | exists |
 | `command.rejected` / `command.cancelled` | H | `{commandId, name, reason?}` | exists |
 | `input.prompt` / `input.follow_up` / `input.steer` | B | `{text, commandId, clientId?}` | exists |
-| `input.chime` | B | `{text, commandId, clientId, speaker}` | new |
 | `turn.started` / `turn.completed` | B | `{turn, commandId, model, provider}` (`turn` counts model calls within the message) | exists, changed (per message) |
 | `message.delta` | B | `{delta}` | exists |
 | `message.completed` | B | `{output, outcome, outcomeSource, commandId, model, provider, usage}` | exists, changed (`outcome` new) |
 | `turn.failed` | B | `{message, code, commandId, usage}` | exists, changed (`code` new) |
-| `budget.exhausted` | B or H | `{commandId, dimension, output?, turns?, usage?}` | exists, changed (`dimension` new; H for `turns`) |
+| `budget.exhausted` | B or H | `{commandId, code: "budget_exhausted", dimension, output?, turns?, usage?}`; `dimension` is `"turns"` (H, the thread's turns, refused at submission) or `"message_turns"` (B, a message reached its per-message limit; `output` is the partial answer and no `message.completed` follows) | exists, changed |
 | `runtime.passivated` / `runtime.bound` | H | `{generation, ...}` | exists |
 
 `usage` (exists): `{inputTokens, outputTokens, costUsdMicros, calls}`, the model calls settled for
@@ -385,9 +425,22 @@ the room could make the agent repeat; a chat edge that needs certainty reads `ou
   `Last-Event-ID: <seq>` with `seq + 1 <` the oldest kept seq.
 - The answer, both forms, before any event: `410` with
   `{"error": "...", "code": "resume_point_expired", "oldestSeq": <oldest kept>, "headSeq": <newest>, "retentionMs": <ms>}`.
-  The chat edge rebuilds from `GET /api/agent-sessions/:id` (the transcript is in `document`) and
-  resumes from `headSeq`.
+  The chat edge rebuilds, then resumes from `headSeq`:
+  - every continuing message: `GET /api/agent-sessions/:id/commands` answers
+    `{"commands": [{"command_id", "name", "client_id", "state", "error", "result", "submitted_at", "completed_at", ...}]}`;
+    a `completed` command's `result` holds `output` (what to say) and `outcome`; a `failed` one's
+    `error` holds the turn's words;
+  - the opening message (it is not a command row): `GET /api/agent-sessions/:id` answers
+    `{"session": {"result": {"output", "outcome", "status"}, ...}, ...}` once it is answered;
+  - the conversation as a whole: the same read's `document` (`document.transcript`, the messages and
+    replies in order).
 - `since=-1` or absent: from the oldest kept event (never 410).
+
+### 7.2 A turn that needs a person (new)
+
+On `outcome: "needs_person"` the host does nothing more: the session stays live and takes the next
+message as usual. Holding the thread until a person speaks is the chat edge's rule (its conduct
+rules), not the host's.
 
 ## 8. What is recorded where
 

@@ -565,6 +565,12 @@ const PORT = parseInt(process.env.PORT ?? "3456", 10);
  */
 const BIND_HOST = process.env.CHOREOGRAPH_BIND_HOST?.trim() || "0.0.0.0";
 const DATA_DIR = process.env.DATA_DIR ?? "/app/.data";
+/** How long a Session's events are kept (docs/agent-session-contract.md, 7.1); pruned hourly. Default 7 days. */
+function sessionEventRetentionMs(env: NodeJS.ProcessEnv = process.env): number {
+	const value = Number(env.CHOREOGRAPH_SESSION_EVENT_RETENTION_MS);
+	return Number.isFinite(value) && value > 0 ? value : 7 * 24 * 60 * 60_000;
+}
+const SESSION_EVENT_PRUNE_INTERVAL_MS = 60 * 60_000;
 /** How often unclaimed and orphaned chat seeds are reaped. */
 const CHAT_SEED_REAP_INTERVAL_MS = 10 * 60_000;
 const DB_PATH = `${DATA_DIR}/sandbox-mgmt.sqlite`;
@@ -3047,6 +3053,21 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			? request.headers["last-event-id"][0]
 			: request.headers["last-event-id"];
 		const since = resolveAgentSessionSinceCursor(url.searchParams.get("since"), lastEventId);
+		// A resume point some of whose following events were pruned has expired (docs/agent-session-contract.md, 7.1):
+		// both forms answer 410 before any event, with where the stream now starts and ends.
+		if (since >= 0) {
+			const bounds = await ctx.runtime.readAgentSessionEventBounds(sessionId);
+			if (bounds && since + 1 < bounds.oldestSeq) {
+				sendJson(response, 410, {
+					error: "events after this resume point are past their retention; rebuild from the session and resume from headSeq",
+					code: "resume_point_expired",
+					oldestSeq: bounds.oldestSeq,
+					headSeq: bounds.headSeq,
+					retentionMs: sessionEventRetentionMs(),
+				});
+				return;
+			}
+		}
 		if (request.headers.accept?.includes("text/event-stream")) {
 			response.setTimeout(0);
 			startAgentSessionSseStream(request, response, ctx.runtime, sessionId, since);
@@ -3260,6 +3281,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			"prompt",
 			"follow_up",
 			"chime",
+			"cancel",
 			"steer",
 			"abort",
 			"goal.get",
@@ -3279,7 +3301,22 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			sendJson(response, 400, { error: `${name} requires payload.text` });
 			return;
 		}
-		if (refuseViewerSessionAct(response, session, name === "abort" ? "stop" : "speak", addressed.role)) return;
+		if (
+			refuseViewerSessionAct(
+				response,
+				session,
+				name === "abort" || name === "cancel" ? "stop" : "speak",
+				addressed.role,
+			)
+		) {
+			return;
+		}
+		// A cancel ends the running turn (docs/agent-session-contract.md, section 4). With nothing running it is a
+		// no-op, answered as one and recorded as nothing, so a chat edge can tell it from a refusal.
+		if (name === "cancel" && !(await ctx.runtime.agentSessionTurnRunning(sessionId))) {
+			sendJson(response, 200, { command: null, duplicate: false, nothingRunning: true, code: "nothing_running" });
+			return;
+		}
 		// What the person has open travels as the turn's own part (D5): kept in the durable command beside the text,
 		// rendered for the model when the host delivers the turn, never into the transcript.
 		try {
@@ -3329,8 +3366,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 				name: name as AgentSessionCommandName,
 				payload,
 				now: Date.now(),
-				// Anyone in the room may chime (docs/agent-session-contract.md, section 5): it needs no driver lease.
-				...(name === "chime" ? { requireDriver: false } : {}),
+				// Anyone in the room may chime or cancel (docs/agent-session-contract.md, section 5): no driver lease.
+				...(name === "chime" || name === "cancel" ? { requireDriver: false } : {}),
 			});
 			if (!submitted) {
 				sendJson(response, 404, { error: "Agent session not found" });
@@ -5997,6 +6034,17 @@ export async function main() {
 		);
 	}, CHAT_SEED_REAP_INTERVAL_MS);
 	chatSeedReaper.unref?.();
+	// A Session's events are kept for the stated retention (docs/agent-session-contract.md, 7.1), each Session's
+	// newest kept for ever, so a resume point past it gets 410 resume_point_expired and its sequence never restarts.
+	const sessionEventPruner = setInterval(() => {
+		runtime.pruneAgentSessionEvents(Date.now() - sessionEventRetentionMs()).then(
+			(pruned) => {
+				if (pruned > 0) console.error(`[agent-sessions] pruned ${pruned} event(s) past retention`);
+			},
+			(error) => console.error("[agent-sessions] event prune failed", error),
+		);
+	}, SESSION_EVENT_PRUNE_INTERVAL_MS);
+	sessionEventPruner.unref?.();
 
 	// 5. Optional Phanes-only stage API. This is a separate Unix-domain
 	// listener with a dedicated token; it never shares the public TCP router.

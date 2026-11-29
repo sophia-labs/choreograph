@@ -47,15 +47,50 @@ interface Counters {
 	commandId?: string;
 	/** Where the current message's model output begins in the transcript: its tokens are counted from here. */
 	messageStart: number;
+	/** A cancel ended the running turn: it ends as `turn.failed` with code `cancelled`. */
+	cancelled?: boolean;
 }
+
+type Outcome = NonNullable<AgentSpawnResult["outcome"]>;
 
 interface Completion {
 	status: AgentSpawnResult["status"];
 	output: string;
+	outcome?: Outcome;
 	event:
-		| { name: "message.completed"; payload: { output: string } }
-		| { name: "budget.exhausted"; payload: { output: string; turns: number } }
-		| { name: "turn.failed"; payload: { message: string } };
+		| { name: "message.completed"; payload: { output: string; outcome?: Outcome; outcomeSource?: "call" | "marker" } }
+		| { name: "budget.exhausted"; payload: { output: string; turns: number; dimension?: "message_turns" } }
+		| { name: "turn.failed"; payload: { message: string; code?: "cancelled" } };
+}
+
+const NO_REPLY_MARKER = "<no-reply/>";
+const NEEDS_PERSON_MARKER = "<needs-person/>";
+
+/**
+ * A completed message's outcome (docs/agent-session-contract.md, section 7): the agent's `done` call names it when it
+ * can, and wins; else the markers in its text say it. The markers are stripped from the output either way, so one
+ * quoted from the room never reaches the thread as text.
+ */
+export function completedOutcome(
+	text: string,
+	called: Outcome | undefined,
+): { output: string; outcome: Outcome; outcomeSource: "call" | "marker" } {
+	const trimmed = text.trim();
+	const needsPerson = trimmed.startsWith(NEEDS_PERSON_MARKER);
+	const stripped = trimmed.replaceAll(NEEDS_PERSON_MARKER, "").replaceAll(NO_REPLY_MARKER, "").trim();
+	const marked: Outcome = needsPerson ? "needs_person" : stripped === "" ? "no_reply" : "reply";
+	const outcome = called ?? marked;
+	return { output: outcome === "no_reply" ? "" : stripped, outcome, outcomeSource: called ? "call" : "marker" };
+}
+
+function completed(status: AgentSpawnResult["status"], text: string, called: Outcome | undefined): Completion {
+	const answer = completedOutcome(text, called);
+	return {
+		status,
+		output: answer.output,
+		outcome: answer.outcome,
+		event: { name: "message.completed", payload: answer },
+	};
 }
 
 export async function runBody(
@@ -188,6 +223,15 @@ export async function runBody(
 		let tail: Promise<void> = Promise.resolve();
 		const subscribeCommands = () =>
 			bridge.onCommand((command) => {
+				// A cancel (or abort) ends the running turn now: it is never queued behind the turn it ends.
+				if (command.name === "input.abort") {
+					void cancelRunningTurn(live, counters).then(
+						() => bridge.emitCommandResult(command, { status: "completed" }),
+						(error: unknown) =>
+							bridge.emitCommandResult(command, { status: "failed", error: errorMessage(error) }),
+					);
+					return;
+				}
 				tail = tail.then(async () => {
 					const firstStimulus =
 						initialCommandPending &&
@@ -248,6 +292,14 @@ export async function runBody(
 	}
 }
 
+/** End the running turn, if one runs (its command then ends `turn.failed`, code `cancelled`). True when one ran. */
+async function cancelRunningTurn(session: AgentSession, counters: Counters): Promise<boolean> {
+	if (session.isIdle) return false;
+	counters.cancelled = true;
+	await session.abort();
+	return true;
+}
+
 /** Fail at activation, with the reason, for what only the hosted Prime body provides. */
 export function refuseWhatThisBodyCannotDo(request: AgentSpawnRequest): void {
 	const refuse = (what: string) => {
@@ -276,6 +328,14 @@ function completionContract(request: AgentSpawnRequest): string | undefined {
 			"# Required completion contract",
 			"Complete any necessary work, then call the `submit` tool exactly once with arguments matching its schema.",
 			"Do not print, fence, or narrate the final JSON as assistant text. Plain JSON text does not complete this task.",
+		].join("\n");
+	}
+	if (request.interaction_mode === "headed") {
+		return [
+			"# Answering in a conversation",
+			"Answer in plain text, or end your turn with the `done` tool and say its `outcome`:",
+			"`reply` (the summary is said), `no_reply` (nothing needs saying), or `needs_person` (a person must decide).",
+			"Without `done`: answer `<no-reply/>` alone when nothing needs saying, or begin with `<needs-person/>` when a person must decide.",
 		].join("\n");
 	}
 	if (request.wards.require_done_tool) {
@@ -477,10 +537,15 @@ function classify(
 	session: AgentSession,
 ): Completion {
 	const fallback = session.getLastAssistantText() ?? "";
-	if (terminal.signaled) {
-		const output = terminal.output ?? fallback;
-		return { status: "terminated", output, event: { name: "message.completed", payload: { output } } };
+	if (counters.cancelled) {
+		counters.cancelled = false;
+		return {
+			status: "error",
+			output: "Cancelled.",
+			event: { name: "turn.failed", payload: { message: "Cancelled.", code: "cancelled" } },
+		};
 	}
+	if (terminal.signaled) return completed("terminated", terminal.output ?? fallback, terminal.outcome);
 	// At the cap the body aborted its own run, so the aborted call after it is not a failure of the model's.
 	if (request.output_schema && counters.truncated) {
 		const output = `Stopped after ${String(counters.turns)} turn${counters.turns === 1 ? "" : "s"} without an answer.`;
@@ -497,18 +562,17 @@ function classify(
 		return {
 			status: "truncated",
 			output: fallback,
-			event: { name: "budget.exhausted", payload: { output: fallback, turns: counters.turns } },
+			event: {
+				name: "budget.exhausted",
+				payload: { output: fallback, turns: counters.turns, dimension: "message_turns" },
+			},
 		};
 	}
 	if (request.wards.require_done_tool) {
 		const output = "The agent stopped without calling done().";
 		return { status: "error", output, event: { name: "turn.failed", payload: { message: output } } };
 	}
-	return {
-		status: "terminated",
-		output: fallback,
-		event: { name: "message.completed", payload: { output: fallback } },
-	};
+	return completed("terminated", fallback, undefined);
 }
 
 /** A run that ended on a failed model call (the host refused it, the provider failed, the budget ran out). */
@@ -536,6 +600,7 @@ function spawnResult(
 		spawn_id: request.spawn_id,
 		status: completion.status,
 		output: completion.output,
+		...(completion.outcome ? { outcome: completion.outcome } : {}),
 		turns: counters.turns,
 		messages: JSON.parse(JSON.stringify(messages)),
 		tokens: tokenTotal(session.messages.slice(counters.messageStart)),

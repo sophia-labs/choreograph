@@ -24,6 +24,7 @@ import {
 	sessionThreadAgentKey,
 	sessionThreadCommandPayload,
 	sessionThreadInvocations,
+	speakerIsAgent,
 } from "./agent-runtime/session-thread.js";
 import { getWorkflow } from "./workflow/registry.js";
 import type { SessionThreadKey, SessionThreadRecord, WorkflowRuntimeStore } from "./workflow/runtime-store.js";
@@ -321,6 +322,13 @@ export async function handleSessionThreadMessage(
 	if ("status" in keyOrFault) return keyOrFault;
 	const key = keyOrFault;
 	const definitionAgent = "definitionDocumentId" in message.agent;
+	if (speakerIsAgent(message.speaker) && message.kind === "prompt") {
+		return fault(
+			409,
+			"not_driver",
+			"an Agent's message is a chime: only the person who started the thread drives it",
+		);
+	}
 	if ("builtin" in message.agent && message.modeIri !== undefined) {
 		return fault(
 			422,
@@ -375,23 +383,39 @@ export async function handleSessionThreadMessage(
 			if (definitionAgent && !deps.callerIsOwner) {
 				return fault(403, "owner_proof_required", "a graph's agent runs only with the owner's proof");
 			}
+			// The person who started the thread drives it; an Agent never does (an Agent's mention starts a session whose
+			// driver is the person named, and its message is a chime).
+			const driver = message.driver ?? message.clientId;
+			if (speakerIsAgent(message.speaker) && (!message.driver || message.driver === message.clientId)) {
+				return fault(
+					400,
+					"request_invalid",
+					"a thread an Agent speaks in first must name its driver, the person who started it",
+				);
+			}
+			const openingKind = openingKindOf(message, driver);
 			const claimed = await deps.runtime.claimSessionThreadStart(key, {
 				ownerUserId: deps.ownerUserId,
-				clientId: message.clientId,
+				clientId: driver,
 				commandId: message.commandId,
-				digest: messageDigest(message, "prompt"),
-				kind: "prompt",
+				digest: messageDigest(message, openingKind),
+				kind: openingKind,
 				...(message.budget ? { budget: message.budget } : {}),
 				expectedUpdatedAt: thread?.updated_at ?? null,
 				now: now(),
 				leaseMs: SESSION_START_WAIT_MS * 2,
 			});
 			if (!claimed) continue;
-			return createThreadSession(request, deps, key, message);
+			return createThreadSession(request, deps, key, message, driver, openingKind);
 		}
 		return continueThreadSession(request, deps, key, thread, message);
 	}
 	return fault(503, "session_start_failed", "the thread's session did not settle");
+}
+
+/** The opening message is the driver's prompt, or a chime when an Agent or someone else says it. */
+function openingKindOf(message: SessionThreadMessageRequestV1, driver: string): SessionThreadMessageKind {
+	return message.clientId === driver && !speakerIsAgent(message.speaker) ? "prompt" : "chime";
 }
 
 async function createThreadSession(
@@ -399,6 +423,8 @@ async function createThreadSession(
 	deps: SessionThreadRouteDeps,
 	key: SessionThreadKey,
 	message: SessionThreadMessageRequestV1,
+	driver: string,
+	openingKind: SessionThreadMessageKind,
 ): Promise<Answer> {
 	const now = deps.now ?? Date.now;
 	const abandon = async (answer: Answer): Promise<Answer> => {
@@ -434,7 +460,7 @@ async function createThreadSession(
 		openingCommandId: message.commandId,
 		turn: {
 			clientId: message.clientId,
-			kind: "prompt",
+			kind: openingKind,
 			speaker: message.speaker ?? { name: message.clientId.slice(0, 128) },
 			...(message.context ? { context: message.context } : {}),
 			...(message.eventId ? { eventId: message.eventId } : {}),
@@ -462,7 +488,7 @@ async function createThreadSession(
 	}
 	const identity = sessionIdentity(session.document_json);
 	// The person who starts the thread drives it (section 5).
-	await deps.runtime.claimAgentSessionDriver(session.session_id, { clientId: message.clientId, now: now() });
+	await deps.runtime.claimAgentSessionDriver(session.session_id, { clientId: driver, now: now() });
 	await deps.runtime.bindSessionThread(key, {
 		commandId: message.commandId,
 		sessionId: session.session_id,
@@ -473,7 +499,7 @@ async function createThreadSession(
 	});
 	return answerFor(deps, key, {
 		commandId: message.commandId,
-		kind: "prompt",
+		kind: openingKind,
 		sessionId: session.session_id,
 		opening: true,
 		duplicate: false,
@@ -491,7 +517,8 @@ async function continueThreadSession(
 	const now = deps.now ?? Date.now;
 	const driver = await deps.runtime.readAgentSessionDriver(sessionId);
 	const kind: SessionThreadMessageKind =
-		message.kind ?? (driver === null || driver === message.clientId ? "prompt" : "chime");
+		message.kind ??
+		((driver === null || driver === message.clientId) && !speakerIsAgent(message.speaker) ? "prompt" : "chime");
 	// The thread's turns (section 6): a message past them is refused before it is queued, and the stream says so.
 	const given = thread.budget as SessionThreadBudgetV1 | undefined;
 	if (given) {

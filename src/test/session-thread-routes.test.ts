@@ -304,4 +304,72 @@ describe("a chat thread as one agent session", { concurrency: false }, () => {
 		assert.equal(builtinMode.statusCode, 422);
 		assert.equal(builtinMode.json.code, "mode_denied");
 	});
+
+	it("names every event's command at the top, and answers a cancel with nothing running as a no-op", async () => {
+		const all = await events(sessionId);
+		const answer = all.find((event) => event.type === "message.completed");
+		assert.equal((answer as unknown as { commandId: string }).commandId, "$m1");
+		const accepted = all.find((event) => event.type === "command.accepted");
+		assert.equal((accepted as unknown as { commandId: string }).commandId, "$m2");
+		const cancel = await h.call(
+			"POST",
+			`/api/agent-sessions/${sessionId}/commands`,
+			{ commandId: "$stop", idempotencyKey: "$stop", clientId: "@ben:home", name: "cancel", payload: {} },
+			AS_OWNER,
+		);
+		assert.equal(cancel.statusCode, 200, cancel.body);
+		assert.deepEqual(cancel.json, { command: null, duplicate: false, nothingRunning: true, code: "nothing_running" });
+	});
+
+	it("makes an Agent's message a chime under the person who started the thread, never its driver", async () => {
+		const agentSpeaker = { name: "Friend", kind: "agent", agentUri: "urn:sophia:agent:agent-0123456789abcdef" };
+		const noDriver = await message({
+			threadKey: "!room/$agent",
+			clientId: "@friend:home",
+			commandId: "$a0",
+			text: "hi",
+			speaker: agentSpeaker,
+		});
+		assert.equal(noDriver.statusCode, 400, noDriver.body);
+		const created = await message({
+			threadKey: "!room/$agent",
+			clientId: "@friend:home",
+			driver: "@ana:home",
+			commandId: "$a1",
+			text: "Ana asked me to ask you",
+			speaker: agentSpeaker,
+		});
+		assert.equal(created.statusCode, 202, created.body);
+		assert.equal(created.json.driver, "@ana:home");
+		assert.equal(created.json.command.kind, "chime");
+		assert.match(
+			String((await answerOf(created.json.sessionId, "$a1")).payload.value.output),
+			/Friend \(@friend:home\), an agent, chimes in/,
+		);
+		const asPrompt = await message({
+			threadKey: "!room/$agent",
+			clientId: "@friend:home",
+			commandId: "$a2",
+			text: "drive",
+			speaker: agentSpeaker,
+			kind: "prompt",
+		});
+		assert.equal(asPrompt.json.code, "not_driver");
+	});
+
+	it("answers a resume point past retention with 410 and where the stream now is", async () => {
+		const before = await events(sessionId);
+		const head = before.at(-1)!.seq;
+		assert.ok((await h.runtime.pruneAgentSessionEvents(Date.now() + 1)) > 0);
+		const expired = await h.get(`/api/agent-sessions/${sessionId}/events?since=0`, AS_OWNER);
+		assert.equal(expired.statusCode, 410, expired.body);
+		assert.equal(expired.json.code, "resume_point_expired");
+		assert.equal(expired.json.headSeq, head);
+		assert.equal(expired.json.oldestSeq, head);
+		const fromHead = await h.get(`/api/agent-sessions/${sessionId}/events?since=${head}`, AS_OWNER);
+		assert.equal(fromHead.statusCode, 200);
+		const fromStart = await h.get(`/api/agent-sessions/${sessionId}/events?since=-1`, AS_OWNER);
+		assert.equal(fromStart.statusCode, 200);
+		assert.equal((fromStart.json as unknown[]).length, 1);
+	});
 });

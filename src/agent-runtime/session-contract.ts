@@ -117,7 +117,6 @@ export const AGENT_SESSION_EVENT_TYPES = [
 	"input.prompt",
 	"input.follow_up",
 	"input.steer",
-	"input.chime",
 	"turn.started",
 	"turn.completed",
 	"turn.failed",
