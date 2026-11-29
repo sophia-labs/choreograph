@@ -162,6 +162,7 @@ message) is not an end.
 | 400 | `request_invalid` | a field is missing, malformed or unknown |
 | 401 | `unauthenticated` | no credentials |
 | 403 | `owner_proof_required` | a definition agent without the owner's proof (section 10) |
+| 503 | `owner_proof_unavailable` | a definition agent, and the host has no delegation secret set (section 10) |
 | 403 | `graph_binding_mismatch` | `graphId` names another graph than the door's |
 | 403 | `graph_role_required` | the door named no role for a workspace chat |
 | 404 | `definition_not_found` | `definitionDocumentId` is not a document in this graph |
@@ -296,7 +297,8 @@ Two forms, same events:
   with header `X-Next-Since: <newest seq>`.
 - SSE: `Accept: text/event-stream`, resume with `Last-Event-ID: <seq>` (or `?since=`). Each event
   is `event: <type>`, `id: <seq>`, `data: <the JSON event>`. Comments `:ok` at open and
-  `:keepalive` every 15 s. Changed: today the stream closes once the session's first answer is
+  `:keepalive` every 15 s whether or not events flow (a proxy idle timeout must be above 15 s; 60 s
+  is safe). Changed: today the stream closes once the session's first answer is
   given (the headed session reads `completed`); it now stays open while the session is live or
   passivated and closes only when the session has ended for good, after its last event.
 
@@ -323,7 +325,7 @@ body reports, marked B; host events have their fields directly in `payload`, mar
 | `input.chime` | B | `{text, commandId, clientId, speaker}` | new |
 | `turn.started` / `turn.completed` | B | `{turn, commandId, model, provider}` (`turn` counts model calls within the message) | exists, changed (per message) |
 | `message.delta` | B | `{delta}` | exists |
-| `message.completed` | B | `{output, outcome, commandId, model, provider, usage}` | exists, changed (`outcome` new) |
+| `message.completed` | B | `{output, outcome, outcomeSource, commandId, model, provider, usage}` | exists, changed (`outcome` new) |
 | `turn.failed` | B | `{message, code, commandId, usage}` | exists, changed (`code` new) |
 | `budget.exhausted` | B or H | `{commandId, dimension, output?, turns?, usage?}` | exists, changed (`dimension` new; H for `turns`) |
 | `runtime.passivated` / `runtime.bound` | H | `{generation, ...}` | exists |
@@ -337,7 +339,19 @@ that message.
   `output` is `""`;
 - `needs_person`: the agent asks for a person (its answer began with the marker `<needs-person/>`);
   `output` is the rest, to be said, and the chat edge then waits for a person.
-The agent is told these markers in its instructions for a headed session.
+How the outcome is carried, and which wins:
+1. A structured field wins. A body that ends its turn through a host tool call (the `done` tool:
+   `done({result, outcome})`, with `outcome` one of the three) carries the outcome in that call.
+   The local agent body offers `done` with an `outcome` argument to every headed session; the mock
+   model `mock:done` ends through it.
+2. Markers are the fallback, for a turn that ends in plain text (a model that answers without
+   calling `done`): an answer that is empty or exactly `<no-reply/>` is `no_reply`; one that begins
+   with `<needs-person/>` is `needs_person`; anything else is `reply`.
+3. When both appear, the structured field decides; the markers are stripped from `output` either
+   way, so a marker quoted from the room never reaches the thread as text.
+The agent is told both ways in its instructions for a headed session. A marker is text anyone in
+the room could make the agent repeat; a chat edge that needs certainty reads `outcomeSource`
+(`"call"` or `"marker"`, beside `outcome`).
 
 `code` on `turn.failed` (new), a closed list:
 
@@ -425,6 +439,11 @@ secret: at least 32 random bytes, encoded base64url, minted by the engine for ea
 environment as `CHOREOGRAPH_GATEWAY_HUMAN_DELEGATION_SECRET` (an engine-owned variable that
 `service env set` cannot set, as `WORKFLOW_EMPORIUM_INGEST_*` are), and never logged or returned.
 Compute learns it from its environment at start; a change needs a restart.
+
+Unset is not "no proof needed": when `CHOREOGRAPH_GATEWAY_HUMAN_DELEGATION_SECRET` is unset or
+empty, Compute refuses to create a headed session for a definition agent through the thread route
+with 503 `owner_proof_unavailable` (the host is not set up to receive the owner's proof), whatever
+headers the request carries. The built-in workspace chat is unaffected.
 
 ## 11. What a chat edge should do (summary)
 
