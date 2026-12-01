@@ -971,8 +971,11 @@ describe("each turn's events name the voice that spoke", () => {
 		assert.deepEqual(ended?.payload.value, { turn: 1, model: "moonshotai/kimi-k2.5", provider: "openrouter" });
 		const done = mirrorAgentSessionEvent(agentEvent({ type: "done", output: "the answer" }), spec);
 		assert.deepEqual(done?.type, "message.completed");
+		// A completed message also says what the turn's outcome was and how it was told (the session contract).
 		assert.deepEqual(done?.payload.value, {
 			output: "the answer",
+			outcome: "reply",
+			outcomeSource: "marker",
 			model: "moonshotai/kimi-k2.5",
 			provider: "openrouter",
 		});
