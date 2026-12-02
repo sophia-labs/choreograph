@@ -7,6 +7,7 @@ import { D_CASES } from "./d.js";
 import { F_CASES } from "./f.js";
 import { INVENTORY_CASES } from "./inventory.js";
 import { K_CASES } from "./k.js";
+import { L_CASES } from "./l.js";
 import { M_CASES } from "./m.js";
 
 export const ALL_CASES: readonly Case[] = [
@@ -16,5 +17,6 @@ export const ALL_CASES: readonly Case[] = [
 	...C_CASES,
 	...D_CASES,
 	...F_CASES,
+	...L_CASES,
 	...M_CASES,
 ];

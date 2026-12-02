@@ -26,6 +26,8 @@ export interface TargetSession {
 	readonly http: Http;
 	/** gardend itself, where the target has one (its own routes, family M). */
 	readonly gardend?: Http;
+	/** Ride v2 (family L), on the bound graph's path, where the target serves it. */
+	readonly ride?: Http;
 	readonly provides: ReadonlySet<Need>;
 	/** What ran, for the report (a commit, a version, a URL). */
 	readonly describe: string;

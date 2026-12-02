@@ -15,6 +15,7 @@ import type { Http } from "./http.js";
  * - `bwrap` / `no-bwrap`: bodies are (or are not) isolated by bubblewrap, which notebooks and kernels require.
  * - `graph`: a real gardend graph behind the target (`MNEMOSYNE_MCP_URL`).
  * - `gardend`: a real gardend in front of the target (its own routes, family M).
+ * - `ride`: a ride v2 host on the target (family L: locally vehicle-host under gardend, with pi's faux provider).
  * - `cognito-bearer`: the suite holds a person's bearer the target verifies (principal `owner-bearer`).
  * - `byok-store` / `no-byok-store`: the host has (or has no) provider-credential store configured.
  * - `schedulable-session`: the suite can open a session whose runtime allows schedules (a `prime` profile).
@@ -29,6 +30,7 @@ export type Need =
 	| "no-bwrap"
 	| "graph"
 	| "gardend"
+	| "ride"
 	| "cognito-bearer"
 	| "byok-store"
 	| "no-byok-store"
@@ -42,6 +44,8 @@ export interface CaseContext {
 	readonly http: Http;
 	/** gardend's own routes, on a target that has one (cases that need `gardend`). */
 	readonly gardend?: Http;
+	/** Ride v2: `/g/<graph>/sessions…` for graph-bound routes, `/account` and `/health` unbound (cases that need `ride`). */
+	readonly ride?: Http;
 	readonly target: string;
 	/**
 	 * Whether the target provides a need. A case uses it only for a sub-check whose meaning depends on the target's

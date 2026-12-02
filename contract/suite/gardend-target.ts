@@ -13,7 +13,17 @@
  */
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SERVICE } from "../../deploy/gardend-service-manifest.mjs";
@@ -39,6 +49,8 @@ export interface GardendHandle {
 	readonly profile: string;
 	readonly child: ChildProcess;
 	readonly describe: string;
+	/** The Vehicle checkout whose vehicle-host gardend runs as its `vehicle` service, if any. */
+	readonly vehicle?: string;
 	logTail(lines?: number): string;
 	stop(): Promise<void>;
 }
@@ -71,6 +83,39 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 			"\t",
 		),
 	);
+	const vehicle = vehicleCheckout();
+	if (vehicle) {
+		// Ride v2 (family L) as Sophia.app serves it locally: vehicle-host as gardend's `vehicle` service, run from a
+		// Vehicle checkout's source with pi's faux provider (`VEHICLE_TEST_FAUX=1`, Vehicle's own packaged-service test
+		// setting: no model is called and no key is needed). The manifest is Vehicle's own, its command swapped.
+		const host = join(vehicle, "ts/packages/vehicle-host");
+		const manifest = JSON.parse(readFileSync(join(host, "service/service.json"), "utf8"));
+		mkdirSync(join(services, "vehicle"), { recursive: true });
+		writeFileSync(
+			join(services, "vehicle", "service.json"),
+			JSON.stringify(
+				{
+					...manifest,
+					displayName: "Chat (Vehicle from source, for the contract suite)",
+					command: process.execPath,
+					args: ["--conditions=sophia-source", join(host, "service/entry.mjs")],
+					workingDir: host,
+					autostart: true,
+					env: [
+						...(manifest.env ?? []),
+						{ name: "VEHICLE_TEST_FAUX", value: "1" },
+						// entry.mjs points pi at a bundle's own copy; from source it is the installed package.
+						{
+							name: "PI_PACKAGE_DIR",
+							value: realpathSync(join(host, "node_modules/@earendil-works/pi-coding-agent")),
+						},
+					],
+				},
+				null,
+				"\t",
+			),
+		);
+	}
 	const port = await freePort();
 	const logPath = join(profile, "gardend.log");
 	const logFd = openSync(logPath, "a");
@@ -100,16 +145,19 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 	options.log(`gardend: pid ${child.pid}, ${base}, profile ${profile}`);
 	const stop = async () => {
 		await stopChild(child, () => exited);
-		// gardend stops its services on SIGTERM. A reference it left behind is this run's own (its command line names
-		// this checkout's orchestrator), and only then is it ended here.
-		try {
-			const record = JSON.parse(
-				readFileSync(join(profile, "services", `${SERVICE.serviceId}.supervisor.json`), "utf8"),
-			);
-			const command = execFileSync("ps", ["-p", String(record.pid), "-o", "command="], { encoding: "utf8" });
-			if (command.includes("src/orchestrator.ts")) process.kill(record.pid, "SIGTERM");
-		} catch {
-			// no record, or the process is gone
+		// gardend stops its services on SIGTERM. A service it left behind is this run's own (its command line names this
+		// checkout's orchestrator, or the Vehicle checkout's entry), and only then is it ended here.
+		for (const [service, marker] of [
+			[SERVICE.serviceId, "src/orchestrator.ts"],
+			["vehicle", "vehicle-host/service/entry.mjs"],
+		] as const) {
+			try {
+				const record = JSON.parse(readFileSync(join(profile, "services", `${service}.supervisor.json`), "utf8"));
+				const command = execFileSync("ps", ["-p", String(record.pid), "-o", "command="], { encoding: "utf8" });
+				if (command.includes(marker)) process.kill(record.pid, "SIGTERM");
+			} catch {
+				// no record, or the process is gone
+			}
 		}
 		if (!options.keep) rmSync(profile, { recursive: true, force: true });
 		else options.log(`gardend: kept ${profile}`);
@@ -134,7 +182,13 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 						headers: { authorization: `Bearer ${key}` },
 						signal: AbortSignal.timeout(2_000),
 					});
-					if (health.ok) break;
+					const rideHealth = vehicle
+						? await fetch(`${base}/services/vehicle/health`, {
+								headers: { authorization: `Bearer ${key}` },
+								signal: AbortSignal.timeout(2_000),
+							})
+						: undefined;
+					if (health.ok && (!rideHealth || rideHealth.ok)) break;
 				} catch {
 					// not listening yet
 				}
@@ -171,7 +225,8 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 			key,
 			profile,
 			child,
-			describe: `${version} (${binary}) with ${describeReference(options.repoRoot, options.referenceTag)} as its choreograph service`,
+			describe: `${version} (${binary}) with ${describeReference(options.repoRoot, options.referenceTag)} as its choreograph service${vehicle ? `, and vehicle-host from ${vehicle} (${execFileSync("git", ["-C", vehicle, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim()}) as its vehicle service` : ""}`,
+			...(vehicle ? { vehicle } : {}),
 			logTail,
 			stop,
 		};
@@ -179,6 +234,23 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 		await stop();
 		throw error;
 	}
+}
+
+/**
+ * A Vehicle checkout (`sophia-labs/vehicle`) with `ts/` installed (`pnpm --dir ts install`), named by
+ * COMPUTE_CONTRACT_VEHICLE. Without one, the target has no ride host and family L's cases skip with that reason.
+ */
+export function vehicleCheckout(): string | undefined {
+	const configured = process.env.COMPUTE_CONTRACT_VEHICLE?.trim();
+	if (!configured) return undefined;
+	const host = join(configured, "ts/packages/vehicle-host");
+	if (
+		!existsSync(join(host, "service/entry.mjs")) ||
+		!existsSync(join(host, "node_modules/@earendil-works/pi-coding-agent"))
+	) {
+		throw new Error(`COMPUTE_CONTRACT_VEHICLE=${configured} is not a Vehicle checkout with ts/ installed`);
+	}
+	return configured;
 }
 
 export function gardendBinary(): string | undefined {
@@ -195,13 +267,25 @@ export async function startGardendTarget(options: TargetOptions): Promise<Target
 		};
 	}
 	const gardend = await startGardendWithReference(options, binary);
+	if (!gardend.vehicle)
+		options.log("gardend: no ride host (set COMPUTE_CONTRACT_VEHICLE to a Vehicle checkout); family L skips");
 	const auth = (principal: Principal): Record<string, string> =>
 		principal === "owner" || principal === "public" ? { authorization: `Bearer ${gardend.key}` } : {};
 	return {
 		session: {
 			http: new Http(`${gardend.base}/services/choreograph`, auth),
 			gardend: new Http(gardend.base, auth),
-			provides: new Set<Need>(["dynamic-source", "body", "graph", "gardend", "no-byok-store", "no-bwrap"]),
+			// Ride v2: graph-bound routes are under /g/<graph>/ (gardend takes the graph off the path and mints x-graph-id).
+			...(gardend.vehicle ? { ride: new Http(`${gardend.base}/services/vehicle`, auth) } : {}),
+			provides: new Set<Need>([
+				"dynamic-source",
+				"body",
+				"graph",
+				"gardend",
+				"no-byok-store",
+				"no-bwrap",
+				...(gardend.vehicle ? (["ride"] as const) : []),
+			]),
 			describe: gardend.describe,
 			logTail: gardend.logTail,
 			stop: gardend.stop,

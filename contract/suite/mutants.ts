@@ -19,6 +19,8 @@ import { CONTRACT_DIR, REPO_ROOT } from "../inventory/build.js";
 
 interface Mutant {
 	readonly name: string;
+	/** Whose source it edits: the reference (default), or the Vehicle checkout of COMPUTE_CONTRACT_VEHICLE (ride, L). */
+	readonly repo?: "reference" | "vehicle";
 	/** The target the cases run on (default `reference`). */
 	readonly target?: "reference" | "reference-gardend";
 	readonly file: string;
@@ -167,6 +169,24 @@ const MUTANTS: readonly Mutant[] = [
 		to: 'return fault(404, "not_found", "no session is bound to this thread");',
 		cases: ["C.sessions.thread-lookup"],
 	},
+	{
+		name: "a ride release by a non-holder answers another code",
+		repo: "vehicle",
+		target: "reference-gardend",
+		file: "ts/packages/vehicle-host/src/session.ts",
+		from: 'throw new RideError("lease_not_held", 409, "this client does not hold the driver lease");',
+		to: 'throw new RideError("lease_held", 409, "this client does not hold the driver lease");',
+		cases: ["L.ride.lease"],
+	},
+	{
+		name: "a ride chime is submitted at once under suggest",
+		repo: "vehicle",
+		target: "reference-gardend",
+		file: "ts/packages/vehicle-host/src/session.ts",
+		from: 'return frame("chime.accepted", { disposition: "pending", chimeId: chime.chimeId, policy }, requestId);',
+		to: 'return frame("chime.accepted", { disposition: "submitted", chimeId: chime.chimeId, policy }, requestId);',
+		cases: ["L.ride.chimes"],
+	},
 ];
 
 function run(cases: readonly string[], knownPath?: string, target = "reference"): Map<string, string> {
@@ -205,8 +225,13 @@ function main() {
 	const holes: string[] = [];
 	const onlyIndex = process.argv.indexOf("--only");
 	const only = onlyIndex >= 0 ? process.argv[onlyIndex + 1] : undefined;
+	const vehicle = process.env.COMPUTE_CONTRACT_VEHICLE?.trim();
 	for (const mutant of MUTANTS.filter((candidate) => !only || candidate.name.includes(only))) {
-		const path = join(REPO_ROOT, mutant.file);
+		if (mutant.repo === "vehicle" && !vehicle) {
+			holes.push(`${mutant.name}: not run (set COMPUTE_CONTRACT_VEHICLE to a Vehicle checkout)`);
+			continue;
+		}
+		const path = join(mutant.repo === "vehicle" ? (vehicle as string) : REPO_ROOT, mutant.file);
 		const original = readFileSync(path, "utf8");
 		const at = original.indexOf(mutant.from);
 		if (at < 0 || original.indexOf(mutant.from, at + 1) >= 0) {

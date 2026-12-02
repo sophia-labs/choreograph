@@ -49,6 +49,7 @@ async function runCase(testCase: Case, session: TargetSessionLike, target: strin
 			testCase.run({
 				http: session.http,
 				...(session.gardend ? { gardend: session.gardend } : {}),
+				...(session.ride ? { ride: session.ride } : {}),
 				target,
 				runTag,
 				has: (need) => session.provides.has(need),
