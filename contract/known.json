@@ -1,0 +1,61 @@
+{
+	"about": "Differences recorded per target (design §1.2, §6.2). Each names the target, the case, the reason and the date. An open difference turns that case's failure on that target into 'known'; a pass there is news and fails the run until the entry is closed. A target conforms when every case passes or is listed here with a reason Vera has read. `normalise.keys` is the one list of fields whose values may differ between implementations; cases that compare two bodies replace them first.",
+	"normalise": {
+		"keys": [
+			"runId",
+			"run_id",
+			"invocationId",
+			"sessionId",
+			"session_id",
+			"commandId",
+			"scheduleId",
+			"schedule_id",
+			"clientId",
+			"ts",
+			"startedAt",
+			"started_at",
+			"endedAt",
+			"ended_at",
+			"updatedAt",
+			"createdAt",
+			"duration_ms",
+			"durationMs",
+			"uptime_seconds",
+			"rss_bytes",
+			"heap_used_bytes",
+			"sandboxId",
+			"sandbox_id",
+			"sandboxGeneration",
+			"runtimeKind",
+			"agentCheckpoint",
+			"pauseRequestedAt",
+			"stopRequestedAt",
+			"expiresAt",
+			"leaseEpoch"
+		],
+		"why": "ids, timestamps and process figures are each implementation's own; sandboxId, sandboxGeneration, runtimeKind and agentCheckpoint take new values on Cloudflare (design §6.2)"
+	},
+	"differences": [
+		{
+			"target": "reference",
+			"case": "K.contract.read",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "GET /api/contract (sophia.compute-contract.v1) is new in the contract (design §6.2 'New, versioned from 1'); the reference at compute-contract-v1 predates it and answers 404 {error: 'Route not found'}. sophia-compute serves it from lane C3; Node Choreograph would serve it only if C2 adds it."
+		},
+		{
+			"target": "reference",
+			"case": "A.runs.stop.final-sitting",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "Reference bug (for Vera): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
+		},
+		{
+			"target": "reference",
+			"case": "A.runs.stop.agent-free-journey",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "Reference bug (for Vera): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
+		}
+	]
+}

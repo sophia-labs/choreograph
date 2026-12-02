@@ -1,0 +1,8 @@
+/** Every case of the suite, by family. A family owner (lanes C4–C12) adds its file here. */
+
+import type { Case } from "../case.js";
+import { A_CASES } from "./a.js";
+import { INVENTORY_CASES } from "./inventory.js";
+import { K_CASES } from "./k.js";
+
+export const ALL_CASES: readonly Case[] = [...INVENTORY_CASES, ...K_CASES, ...A_CASES];

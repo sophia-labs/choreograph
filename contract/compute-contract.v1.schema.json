@@ -1,0 +1,60 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "sophia.compute-contract.v1",
+	"title": "The Sophia Compute capabilities document, served at GET /api/contract (design §6.2)",
+	"description": "What a deployment of Sophia Compute offers: the contract version, every class-1 and class-2 route of contract/routes.json that Compute itself serves (server 'choreograph'), and whether this deployment has it. Clients (the studio, lane C13) read it instead of guessing from 410s. Case K.contract.read checks a target's document against routes.json.",
+	"type": "object",
+	"required": ["schema", "contract", "implementation", "deployment", "routes", "workflows"],
+	"properties": {
+		"schema": { "const": "sophia.compute-contract.v1" },
+		"contract": { "type": "string", "description": "the contract version, e.g. compute-contract-v1" },
+		"implementation": {
+			"type": "object",
+			"required": ["name", "version"],
+			"properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+		},
+		"deployment": { "enum": ["local", "hosted"] },
+		"routes": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["id", "method", "path", "class", "available"],
+				"properties": {
+					"id": { "type": "string" },
+					"method": { "type": "string" },
+					"path": { "type": "string" },
+					"class": { "enum": [1, 2] },
+					"available": { "type": "boolean" },
+					"deprecation": {
+						"type": "object",
+						"description": "a class-2 surface on its way out: the dates its Deprecation and Sunset headers carry",
+						"properties": { "deprecatedAt": { "type": "string" }, "sunsetAt": { "type": "string" } }
+					},
+					"note": { "type": "string", "description": "why it is unavailable here, or how it differs (e.g. 'bodies: local-process, no cgroups')" }
+				}
+			}
+		},
+		"workflows": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["name", "class", "available"],
+				"properties": {
+					"name": { "type": "string" },
+					"class": { "enum": [1, 2] },
+					"available": { "type": "boolean" },
+					"note": { "type": "string" }
+				}
+			}
+		},
+		"bodies": {
+			"type": "object",
+			"description": "the body host this deployment uses (design §4.3)",
+			"properties": {
+				"host": { "enum": ["cloudflare-container", "local-docker", "local-process", "none"] },
+				"cgroups": { "type": "boolean" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

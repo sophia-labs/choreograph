@@ -7,9 +7,9 @@
 		"commit": "57d46c69aa75fe3051dfef64f38f9625a090569b"
 	},
 	"counts": {
-		"routes": 128,
+		"routes": 129,
 		"byClass": {
-			"1": 80,
+			"1": 81,
 			"2": 33,
 			"3": 15
 		},
@@ -23,7 +23,7 @@
 			"H": 1,
 			"I": 10,
 			"J": 3,
-			"K": 1,
+			"K": 2,
 			"L": 14,
 			"M": 22,
 			"N": 12
@@ -1215,6 +1215,22 @@
 			"auth": "none",
 			"streaming": "none",
 			"notes": "{status: 'ok', uptime_seconds, queue, process}"
+		},
+		{
+			"id": "K.contract",
+			"method": "GET",
+			"path": "/api/contract",
+			"family": "K",
+			"class": 1,
+			"server": "choreograph",
+			"source": "design §6.2; contract/compute-contract.v1.schema.json",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"sophia.compute-contract.v1"
+			],
+			"new": true,
+			"notes": "the capabilities document: routes, classes and availability per deployment; the reference predates it (known.json)"
 		},
 		{
 			"id": "L.sessions.create",

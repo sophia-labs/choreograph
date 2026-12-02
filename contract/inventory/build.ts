@@ -78,7 +78,8 @@ function check(): string[] {
 		if (keys.has(key)) problems.push(`duplicate route ${key}`);
 		keys.add(key);
 		const sourced = route.server === "choreograph" || route.server === "choreograph-unix" || route.server === "browser-service";
-		if (sourced && !route.matcher) problems.push(`${route.id}: a ${route.server} route needs its matcher`);
+		if (sourced && !route.matcher && !route.new) problems.push(`${route.id}: a ${route.server} route needs its matcher`);
+		if (route.new && route.matcher) problems.push(`${route.id}: a route new in the contract has no reference matcher`);
 		if (route.class === 2 && !route.disposition) problems.push(`${route.id}: a class-2 route needs its disposition`);
 	}
 

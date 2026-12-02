@@ -56,6 +56,8 @@ export interface RouteEntry {
 	readonly disposition?: Disposition;
 	/** What a case needs beyond the server itself. */
 	readonly needs?: readonly ("body" | "bwrap" | "graph" | "stripe" | "s3-evidence" | "evolution" | "provider")[];
+	/** New in the contract: the reference does not serve it (so it has no matcher there). */
+	readonly new?: true;
 	readonly notes?: string;
 }
 
@@ -672,6 +674,20 @@ const K: RouteEntry[] = [
 		auth: "none",
 		streaming: "none",
 		notes: "{status: 'ok', uptime_seconds, queue, process}",
+	},
+	{
+		id: "K.contract",
+		method: "GET",
+		path: "/api/contract",
+		family: "K",
+		class: 1,
+		server: "choreograph",
+		source: "design §6.2; contract/compute-contract.v1.schema.json",
+		auth: "owner",
+		streaming: "none",
+		response: ["sophia.compute-contract.v1"],
+		new: true,
+		notes: "the capabilities document: routes, classes and availability per deployment; the reference predates it (known.json)",
 	},
 ];
 
