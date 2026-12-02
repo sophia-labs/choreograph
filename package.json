@@ -18,7 +18,9 @@
 		"vm:chat": "tsx scripts/vm/chat.ts",
 		"vm:down": "scripts/vm/down.sh",
 		"test:vm": "scripts/vm/run.sh scripts/test-linux-delegated.sh",
-		"build:gardend-service": "node deploy/build-gardend-service.mjs"
+		"build:gardend-service": "node deploy/build-gardend-service.mjs",
+		"contract": "tsx contract/suite/run.ts",
+		"contract:inventory": "tsx contract/inventory/build.ts"
 	},
 	"dependencies": {
 		"@aws-sdk/client-ssm": "3.1048.0",

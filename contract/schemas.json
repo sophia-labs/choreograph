@@ -1,0 +1,1707 @@
+{
+	"schema": "sophia.compute-contract-schemas.v1",
+	"about": "Every distinct quoted choreograph.*.vN / sophia.*.vN id in the reference's src/, classified by contract/inventory/schemas.ts (first matching rule). Class 1 ids are wire-visible contract; a shape change mints a new id (…v2) served beside the old one through a deprecation window (design §6.2).",
+	"reference": {
+		"repo": "sophia-labs/choreograph",
+		"tag": "compute-contract-v1",
+		"commit": "57d46c69aa75fe3051dfef64f38f9625a090569b"
+	},
+	"counts": {
+		"ids": 172,
+		"byClass": {
+			"1": 70,
+			"2": 46,
+			"3": 56
+		}
+	},
+	"rules": [
+		{
+			"pattern": "^(choreograph\\.arc-f4-live-receipt|sophia\\.arc-f6-phanes-driver-receipt|sophia\\.pricing-host-test)\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "a test arc's own receipt or fixture; no route carries it"
+		},
+		{
+			"pattern": "(^|[.-])(prime|checkpoint|materialization|capsule|overlay)([.-]|$)",
+			"class": 3,
+			"family": "N",
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"pattern": "^choreograph\\.(invocation-envelope|invocation-receipt|execution-binding|workflow-beat-decision)\\.v\\d+$",
+			"class": 1,
+			"family": "A",
+			"why": "the invocation envelope, receipt, execution binding and beat decision are the run contract (design §1.5)"
+		},
+		{
+			"pattern": "^sophia\\.graph-plan\\.v\\d+$",
+			"class": 1,
+			"family": "B",
+			"why": "the graph-plan grammar and digest are byte-identical across implementations (design §1.5)"
+		},
+		{
+			"pattern": "^choreograph\\.agent-session-inference-request\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "the body's inference request to its host: the body wire protocol"
+		},
+		{
+			"pattern": "^choreograph\\.agent-session-[a-z-]+\\.v\\d+$",
+			"class": 1,
+			"family": "C",
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"pattern": "^sophia\\.agent-session-semantic-event\\.v\\d+$",
+			"class": 1,
+			"family": "C",
+			"why": "a session's events mirrored into the graph: RDF a session writes"
+		},
+		{
+			"pattern": "^(sophia\\.notebook|sophia\\.hosted-notebook-run|choreograph\\.notebook-projection)\\.v\\d+$",
+			"class": 1,
+			"family": "D",
+			"why": "the notebook, the hosted run and the projection are what the notebook MCP tools answer"
+		},
+		{
+			"pattern": "^(choreograph\\.chat-models|sophia\\.credit-history|sophia\\.usage-explorer|sophia\\.rate-card)\\.v\\d+$",
+			"class": 1,
+			"family": "F",
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"pattern": "^sophia\\.chat-seed\\.v\\d+$",
+			"class": 2,
+			"family": "F",
+			"why": "chat seeds are class 2 (deprecate, superseded by ride's `continues`)"
+		},
+		{
+			"pattern": "^sophia\\.(credit-adjustment-batch|credit-adjustment-plan|credit-lift-plan|credit-lift)\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "the operator's billing CLI (src/billing-adjust-cli.ts): plans and batches it signs, no route serves them"
+		},
+		{
+			"pattern": "^(choreograph\\.openrouter-api-key|choreograph\\.provider-credential\\.owner|choreograph\\.openrouter-model-endpoints|choreograph\\.chat-model-health)\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "stored records and snapshots behind the account routes (a stored key, a hash domain, catalogue and health snapshots)"
+		},
+		{
+			"pattern": "^sophia\\.(proposed-effect|effect-receipt|effect-receipt-batch)\\.v\\d+$",
+			"class": 1,
+			"family": "J",
+			"why": "the effect-lane mechanism: proposed effect, receipt (design §1.1 J)"
+		},
+		{
+			"pattern": "^sophia\\.((build|github|site|scratch|platform-release)-effect-completion|build-receipt|scratch-cell-receipt|platform-realization|platform-realization-receipt|choreograph\\.release-artifact)\\.v\\d+$",
+			"class": 2,
+			"family": "J",
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"pattern": "^sophia\\.(agent-toolbelt-grant|granted-toolbelt)\\.v\\d+$",
+			"class": 1,
+			"family": "C",
+			"why": "the toolbelt grant a person gives a being (design §1.1 'the toolbelt grant')"
+		},
+		{
+			"pattern": "^sophia\\.meaningful-object-(ref|collection|testimony)\\.v\\d+$",
+			"class": 1,
+			"family": "C",
+			"why": "meaningful-object refs are wire-visible (design §1.1, §1.5)"
+		},
+		{
+			"pattern": "^sophia\\.(agent-ontology-binding|agent-prompt-binding|agent-prompt-snapshot)\\.v\\d+$",
+			"class": 1,
+			"family": "C",
+			"why": "the agent bindings: the same plan step mints the same being everywhere (design §1.5)"
+		},
+		{
+			"pattern": "^sophia\\.(domain-agent-definition|domain-agent-host-context|domain-verdict|domain-result-effect-binding|domain-source-turn|domain-trigger-consent|domain-agent-activity-failure|workspace-chat-host-context)\\.v\\d+$",
+			"class": 1,
+			"family": "B",
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"pattern": "^sophia\\.(hoja\\.[a-z-]+|browser-evidence-beat|evaluation\\.visual-verdict)\\.v\\d+$",
+			"class": 2,
+			"family": "B",
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"pattern": "^sophia\\.(agent-embodiment|embodiment-activation|embodiment-candidate|evolution-proposal|promotion-decision|rollback-decision|agent-evaluation-policy|extension-evaluation-suite|extension-verification-run|harness-[a-z-]+|candidate-workspace-[a-z]+|change-set|patch-set|source-snapshot|source-composition|code-workspace|final-worker-prompt-receipt)\\.v\\d+$",
+			"class": 2,
+			"family": "I",
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"pattern": "^choreograph\\.git-workspace-record\\.v\\d+$",
+			"class": 2,
+			"family": "I",
+			"why": "the evolution plane's git workspaces"
+		},
+		{
+			"pattern": "^sophia\\.(phanes-domain-trigger|discord-capability-call|discord-capability-scope|privacy-bound-discord-message|privacy-epoch-retirement-receipt|privacy-epoch-retirement-request|privacy-runtime-run-binding|dataset-epoch)\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"pattern": "^(choreograph\\.(canonical-json|compute-cell|agent-runtime-binding)|sophia\\.(content-ref|content-authority-binding|agent-tool-manifest|effective-toolbelt|agent-world-toolbelt|service\\.battery-result|service\\.scenario|deletion-receipt))\\.v\\d+$",
+			"class": 3,
+			"family": "N",
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		}
+	],
+	"schemas": [
+		{
+			"id": "choreograph.agent-materialization-fault.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/runtime-store.ts:5110",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "choreograph.agent-runtime-binding.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/test/agent-runtime-profile.test.ts:308",
+			"files": 1,
+			"testOnly": true,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "choreograph.agent-runtime-binding.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/evolution.ts:23",
+			"files": 6,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "choreograph.agent-session-budget-child-allocation.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:6568",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-budget-child-released.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7633",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-budget-child-settled.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:17565",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-budget-exhausted.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7169",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-budget-ledger-updated.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:14771",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-budget-opened.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:14763",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-cancellation.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7744",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-budget.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:207",
+			"files": 4,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-cancellation.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:16478",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-closure-receipt.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:8242",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-created.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:6655",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-run-result.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:17849",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-run-terminal.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:17834",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-child-spawn-requested.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:6641",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-collab.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:19057",
+			"files": 4,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-command.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/session-contract.ts:10",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-control.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:12684",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-document.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:12675",
+			"files": 5,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-event.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/session-contract.ts:9",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-goal.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/goal-reducer-contract.ts:8",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-inference-budget-indeterminate.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7225",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-inference-budget-released.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7287",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-inference-budget-reserved.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7030",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-inference-budget-settled.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:7136",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-inference-request.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/spawner.ts:4120",
+			"files": 1,
+			"testOnly": false,
+			"why": "the body's inference request to its host: the body wire protocol"
+		},
+		{
+			"id": "choreograph.agent-session-lifecycle-terminal.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:17130",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-lifecycle.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:5343",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-outcome.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:5892",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-cancel.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:10193",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-cancelled.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:10248",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-control-receipt.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:10115",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-control.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/agent-session-schedule-control.ts:3",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-create.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:9859",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-created.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/session-contract.ts:11",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-fired.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/session-contract.ts:12",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-grant-binding.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/agent-session-schedule-grant.ts:24",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-grant-snapshot.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/runtime-store.ts:13881",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.agent-session-schedule-updated.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/agent-session-schedule-control.ts:6",
+			"files": 3,
+			"testOnly": false,
+			"why": "the agent-session family (lifecycle, document, collab, control, goal, budget, schedule, child, command, event, outcome) is on the wire of family C"
+		},
+		{
+			"id": "choreograph.arc-f4-live-receipt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/test/arc-f4-local-e2e.test.ts:336",
+			"files": 1,
+			"testOnly": true,
+			"why": "a test arc's own receipt or fixture; no route carries it"
+		},
+		{
+			"id": "choreograph.canonical-json.v0",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/service-record.ts:48",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "choreograph.chat-model-health.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/chat-model-health.ts:90",
+			"files": 1,
+			"testOnly": false,
+			"why": "stored records and snapshots behind the account routes (a stored key, a hash domain, catalogue and health snapshots)"
+		},
+		{
+			"id": "choreograph.chat-models.v1",
+			"class": 1,
+			"family": "F",
+			"definedAt": "src/chat-models.ts:48",
+			"files": 1,
+			"testOnly": false,
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"id": "choreograph.compute-cell.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/execution-service.ts:19",
+			"files": 6,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "choreograph.execution-binding.v1",
+			"class": 1,
+			"family": "A",
+			"definedAt": "src/workflow/invocation.ts:3",
+			"files": 12,
+			"testOnly": false,
+			"why": "the invocation envelope, receipt, execution binding and beat decision are the run contract (design §1.5)"
+		},
+		{
+			"id": "choreograph.git-workspace-record.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/workspace/git-workspace-provider.ts:41",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane's git workspaces"
+		},
+		{
+			"id": "choreograph.invocation-envelope.v1",
+			"class": 1,
+			"family": "A",
+			"definedAt": "src/session-thread-route.ts:443",
+			"files": 5,
+			"testOnly": false,
+			"why": "the invocation envelope, receipt, execution binding and beat decision are the run contract (design §1.5)"
+		},
+		{
+			"id": "choreograph.invocation-receipt.v1",
+			"class": 1,
+			"family": "A",
+			"definedAt": "src/workflow/invocation.ts:5",
+			"files": 1,
+			"testOnly": false,
+			"why": "the invocation envelope, receipt, execution binding and beat decision are the run contract (design §1.5)"
+		},
+		{
+			"id": "choreograph.notebook-projection.v1",
+			"class": 1,
+			"family": "D",
+			"definedAt": "src/workflow/runtime-store.ts:9566",
+			"files": 1,
+			"testOnly": false,
+			"why": "the notebook, the hosted run and the projection are what the notebook MCP tools answer"
+		},
+		{
+			"id": "choreograph.openrouter-api-key.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/openrouter-credentials.ts:6",
+			"files": 1,
+			"testOnly": false,
+			"why": "stored records and snapshots behind the account routes (a stored key, a hash domain, catalogue and health snapshots)"
+		},
+		{
+			"id": "choreograph.openrouter-model-endpoints.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/model-endpoints.ts:15",
+			"files": 1,
+			"testOnly": false,
+			"why": "stored records and snapshots behind the account routes (a stored key, a hash domain, catalogue and health snapshots)"
+		},
+		{
+			"id": "choreograph.prime-extension-artifact-record.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension-builder.ts:36",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "choreograph.prime-goal-command-handoff.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/goal-command-handoff.ts:11",
+			"files": 3,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "choreograph.prime-host-bridge.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/host-protocol.ts:26",
+			"files": 4,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "choreograph.workflow-beat-decision.v1",
+			"class": 1,
+			"family": "A",
+			"definedAt": "src/workflow/interpreter-primitives.ts:541",
+			"files": 2,
+			"testOnly": false,
+			"why": "the invocation envelope, receipt, execution binding and beat decision are the run contract (design §1.5)"
+		},
+		{
+			"id": "choreograph.workspace-checkpoint-manifest.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workspace/git-workspace-provider.ts:42",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.agent-checkpoint.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/memory.ts:10",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.agent-embodiment.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:24",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.agent-evaluation-policy.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:317",
+			"files": 3,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.agent-ontology-binding.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/ontology-binding.ts:17",
+			"files": 2,
+			"testOnly": false,
+			"why": "the agent bindings: the same plan step mints the same being everywhere (design §1.5)"
+		},
+		{
+			"id": "sophia.agent-prompt-binding.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/agent-prompt-document.ts:16",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent bindings: the same plan step mints the same being everywhere (design §1.5)"
+		},
+		{
+			"id": "sophia.agent-prompt-snapshot.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/agent-prompt-document.ts:15",
+			"files": 1,
+			"testOnly": false,
+			"why": "the agent bindings: the same plan step mints the same being everywhere (design §1.5)"
+		},
+		{
+			"id": "sophia.agent-session-semantic-event.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/session-event-mirror.ts:7",
+			"files": 3,
+			"testOnly": false,
+			"why": "a session's events mirrored into the graph: RDF a session writes"
+		},
+		{
+			"id": "sophia.agent-tool-manifest.v0",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/agent-tool-manifest.ts:5",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.agent-toolbelt-grant.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/agent-tool-grant.ts:10",
+			"files": 10,
+			"testOnly": false,
+			"why": "the toolbelt grant a person gives a being (design §1.1 'the toolbelt grant')"
+		},
+		{
+			"id": "sophia.agent-world-toolbelt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/agent-tool-manifest.ts:7",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.arc-f6-phanes-driver-receipt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/test/arc-f6-phanes-local-e2e.test.ts:192",
+			"files": 1,
+			"testOnly": true,
+			"why": "a test arc's own receipt or fixture; no route carries it"
+		},
+		{
+			"id": "sophia.browser-evidence-beat.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/browser-capability.ts:350",
+			"files": 3,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.build-effect-completion.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/build-effect-worker.ts:18",
+			"files": 2,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.build-materialization.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/build-effect-worker.ts:17",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.build-receipt.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/build-effect-worker.ts:19",
+			"files": 1,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.candidate-workspace-lease.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/capabilities/evolution.ts:609",
+			"files": 3,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.candidate-workspace-mount.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/spawner.ts:7347",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.change-set.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/workspace/provider.ts:7",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.chat-seed.v0",
+			"class": 2,
+			"family": "F",
+			"definedAt": "src/test/chat-seed.test.ts:135",
+			"files": 1,
+			"testOnly": true,
+			"why": "chat seeds are class 2 (deprecate, superseded by ride's `continues`)"
+		},
+		{
+			"id": "sophia.chat-seed.v1",
+			"class": 2,
+			"family": "F",
+			"definedAt": "src/chat-seed.ts:22",
+			"files": 1,
+			"testOnly": false,
+			"why": "chat seeds are class 2 (deprecate, superseded by ride's `continues`)"
+		},
+		{
+			"id": "sophia.choreograph.release-artifact.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/choreograph-release-artifact.ts:5",
+			"files": 3,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.code-workspace.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/workspace/provider.ts:4",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.content-authority-binding.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/content-authority-contract.ts:17",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.content-ref.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/content-store.ts:6",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.credit-adjustment-batch.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/billing-adjust.ts:39",
+			"files": 5,
+			"testOnly": false,
+			"why": "the operator's billing CLI (src/billing-adjust-cli.ts): plans and batches it signs, no route serves them"
+		},
+		{
+			"id": "sophia.credit-adjustment-plan.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/billing-adjust.ts:40",
+			"files": 1,
+			"testOnly": false,
+			"why": "the operator's billing CLI (src/billing-adjust-cli.ts): plans and batches it signs, no route serves them"
+		},
+		{
+			"id": "sophia.credit-history.v1",
+			"class": 1,
+			"family": "F",
+			"definedAt": "src/billing-read.ts:95",
+			"files": 2,
+			"testOnly": false,
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"id": "sophia.credit-lift-plan.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/billing-adjust.ts:409",
+			"files": 2,
+			"testOnly": false,
+			"why": "the operator's billing CLI (src/billing-adjust-cli.ts): plans and batches it signs, no route serves them"
+		},
+		{
+			"id": "sophia.credit-lift.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/billing-adjust.ts:408",
+			"files": 3,
+			"testOnly": false,
+			"why": "the operator's billing CLI (src/billing-adjust-cli.ts): plans and batches it signs, no route serves them"
+		},
+		{
+			"id": "sophia.dataset-epoch.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/internal-jobs/server.ts:425",
+			"files": 2,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.deletion-receipt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/tool-targets.ts:348",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.discord-capability-call.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/capabilities/discord.ts:167",
+			"files": 1,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.discord-capability-scope.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/capabilities/discord.ts:9",
+			"files": 4,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.domain-agent-activity-failure.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/script-domain-agent-activity-loop.ts:413",
+			"files": 3,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-agent-definition.v2",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/domain-agent-config.ts:50",
+			"files": 1,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-agent-host-context.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/script-domain-agent-activity-loop.ts:35",
+			"files": 17,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-result-effect-binding.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/domain-agent-config.ts:163",
+			"files": 3,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-source-turn.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/domain-source-turn.ts:20",
+			"files": 12,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-trigger-consent.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/domain-trigger-consent.ts:4",
+			"files": 1,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.domain-verdict.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/domain-verdict-effect.ts:93",
+			"files": 1,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.effect-receipt-batch.v1",
+			"class": 1,
+			"family": "J",
+			"definedAt": "src/workflow/script-domain-agent-activity-loop.ts:580",
+			"files": 1,
+			"testOnly": false,
+			"why": "the effect-lane mechanism: proposed effect, receipt (design §1.1 J)"
+		},
+		{
+			"id": "sophia.effect-receipt.v1",
+			"class": 1,
+			"family": "J",
+			"definedAt": "src/workflow/proposed-effect.ts:24",
+			"files": 1,
+			"testOnly": false,
+			"why": "the effect-lane mechanism: proposed effect, receipt (design §1.1 J)"
+		},
+		{
+			"id": "sophia.effective-toolbelt.v0",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/agent-tool-manifest.ts:6",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.embodiment-activation.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:29",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.embodiment-candidate.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:26",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.evaluation.visual-verdict.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/test/hoja-swarm.test.ts:233",
+			"files": 1,
+			"testOnly": true,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.evolution-proposal.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:25",
+			"files": 3,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.extension-evaluation-suite.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/extension-evaluation.ts:16",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.extension-verification-run.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/extension-evaluation.ts:17",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.final-worker-prompt-receipt.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/content-authority-contract.ts:16",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.github-effect-completion.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/github-effect-worker.ts:15",
+			"files": 2,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.granted-toolbelt.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/workflow/agent-session-schedule-grant.ts:286",
+			"files": 7,
+			"testOnly": false,
+			"why": "the toolbelt grant a person gives a being (design §1.1 'the toolbelt grant')"
+		},
+		{
+			"id": "sophia.graph-plan.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/graph-plan.ts:43",
+			"files": 1,
+			"testOnly": false,
+			"why": "the graph-plan grammar and digest are byte-identical across implementations (design §1.5)"
+		},
+		{
+			"id": "sophia.harness-build-receipt.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:447",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.harness-change-set.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:414",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.harness-evaluation-suite.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:302",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.harness-materialization.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/wire-protocol.ts:15",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.harness-patch-set.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:375",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.harness-release-artifact.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:432",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.harness-source-composition.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:344",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.evidence-index.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/workflow/program-runner.ts:246",
+			"files": 3,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.perceptual-diff.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/capabilities/evaluation.ts:309",
+			"files": 1,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.scenario-intent.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/workflow/script-hoja-swarm-generate.ts:336",
+			"files": 1,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.scenario.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/workflow/hoja-swarm.ts:4",
+			"files": 3,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.swarm-result.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/workflow/script-hoja-swarm.ts:222",
+			"files": 5,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.visual-evaluation.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/capabilities/evaluation.ts:18",
+			"files": 2,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.wave-reflection.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/capabilities/evaluation.ts:52",
+			"files": 3,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hoja.wave-summary.v1",
+			"class": 2,
+			"family": "B",
+			"definedAt": "src/workflow/script-hoja-swarm.ts:174",
+			"files": 1,
+			"testOnly": false,
+			"why": "the hoja swarm with its /evidence is class 2, deprecate"
+		},
+		{
+			"id": "sophia.hosted-notebook-run.v1",
+			"class": 1,
+			"family": "D",
+			"definedAt": "src/notebooks/workspace.ts:37",
+			"files": 1,
+			"testOnly": false,
+			"why": "the notebook, the hosted run and the projection are what the notebook MCP tools answer"
+		},
+		{
+			"id": "sophia.kernel-checkpoint.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/memory.ts:11",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.meaningful-object-collection.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/capabilities/discord.ts:265",
+			"files": 1,
+			"testOnly": false,
+			"why": "meaningful-object refs are wire-visible (design §1.1, §1.5)"
+		},
+		{
+			"id": "sophia.meaningful-object-ref.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/agent-runtime/evolution-store.ts:1256",
+			"files": 10,
+			"testOnly": false,
+			"why": "meaningful-object refs are wire-visible (design §1.1, §1.5)"
+		},
+		{
+			"id": "sophia.meaningful-object-testimony.v1",
+			"class": 1,
+			"family": "C",
+			"definedAt": "src/capabilities/workflow.ts:199",
+			"files": 3,
+			"testOnly": false,
+			"why": "meaningful-object refs are wire-visible (design §1.1, §1.5)"
+		},
+		{
+			"id": "sophia.notebook.v1",
+			"class": 1,
+			"family": "D",
+			"definedAt": "src/notebooks/model.ts:7",
+			"files": 3,
+			"testOnly": false,
+			"why": "the notebook, the hosted run and the projection are what the notebook MCP tools answer"
+		},
+		{
+			"id": "sophia.patch-set.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/workspace/provider.ts:6",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.phanes-domain-trigger.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/internal-jobs/server.ts:29",
+			"files": 3,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.platform-realization-receipt.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/platform-release-effect.ts:33",
+			"files": 1,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.platform-realization.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/platform-release-effect.ts:32",
+			"files": 2,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.platform-release-effect-completion.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/platform-release-effect.ts:34",
+			"files": 1,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.pricing-host-test.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/test/chat-pricing-fixture.ts:118",
+			"files": 1,
+			"testOnly": true,
+			"why": "a test arc's own receipt or fixture; no route carries it"
+		},
+		{
+			"id": "sophia.prime-checkpoint.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:586",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-extension-artifact.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension.ts:6",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-extension-build-receipt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension.ts:5",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-extension-manifest.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension.ts:4",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-extension-sbom.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension.ts:7",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-extension.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/extension.ts:3",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.prime-runtime-state.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/result-validation.ts:6",
+			"files": 4,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.privacy-bound-discord-message.v2",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/test/discord-capability.test.ts:36",
+			"files": 1,
+			"testOnly": true,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.privacy-epoch-retirement-receipt.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/privacy/phanes-epoch-retirement.ts:130",
+			"files": 3,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.privacy-epoch-retirement-request.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/internal-jobs/server.ts:162",
+			"files": 2,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.privacy-runtime-run-binding.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/runtime-store.ts:3885",
+			"files": 1,
+			"testOnly": false,
+			"why": "Phanes's Unix-socket API and its privacy epochs (design §1.1 N)"
+		},
+		{
+			"id": "sophia.promotion-decision.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:28",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.proposed-effect.v1",
+			"class": 1,
+			"family": "J",
+			"definedAt": "src/workflow/proposed-effect.ts:23",
+			"files": 9,
+			"testOnly": false,
+			"why": "the effect-lane mechanism: proposed effect, receipt (design §1.1 J)"
+		},
+		{
+			"id": "sophia.rate-card.v1",
+			"class": 1,
+			"family": "F",
+			"definedAt": "src/billing-rate-card.ts:34",
+			"files": 1,
+			"testOnly": false,
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"id": "sophia.rate-card.v2",
+			"class": 1,
+			"family": "F",
+			"definedAt": "src/test/billing-rate-card.test.ts:255",
+			"files": 1,
+			"testOnly": true,
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"id": "sophia.reviewed-skill-overlay-artifact.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/verified-execution-capsule-admission.ts:157",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.reviewed-skill-overlay-manifest.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/verified-execution-capsule-admission.ts:21",
+			"files": 3,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.rollback-decision.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution.ts:30",
+			"files": 2,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.runtime-overlay-materialization.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/wire-protocol.ts:14",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.scratch-cell-materialization.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/scratch-effect-worker.ts:15",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.scratch-cell-receipt.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/scratch-effect-worker.ts:17",
+			"files": 1,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.scratch-effect-completion.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/scratch-effect-worker.ts:16",
+			"files": 2,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.service.battery-result.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/script-service-battery.ts:5",
+			"files": 1,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.service.scenario.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/service-battery.ts:4",
+			"files": 2,
+			"testOnly": false,
+			"why": "host internals: canonical JSON, compute cells, runtime bindings, the content store, tool manifests, the service battery, tool-target receipts"
+		},
+		{
+			"id": "sophia.site-effect-completion.v1",
+			"class": 2,
+			"family": "J",
+			"definedAt": "src/workflow/site-effect-worker.ts:47",
+			"files": 2,
+			"testOnly": false,
+			"why": "the five house effect lanes (site, build, GitHub, platform release, scratch) are class 2, deprecate"
+		},
+		{
+			"id": "sophia.site-materialization.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workflow/site-effect-worker.ts:46",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.source-composition.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/agent-runtime/evolution-controller.ts:1030",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.source-snapshot.v1",
+			"class": 2,
+			"family": "I",
+			"definedAt": "src/workspace/provider.ts:3",
+			"files": 1,
+			"testOnly": false,
+			"why": "the evolution plane (embodiments, candidates, promotion, rollback, the harness and its workspaces) is class 2, deprecate"
+		},
+		{
+			"id": "sophia.usage-explorer.v1",
+			"class": 1,
+			"family": "F",
+			"definedAt": "src/usage-explorer.ts:162",
+			"files": 1,
+			"testOnly": false,
+			"why": "account reads: chat models, credit history, usage explorer, rate cards"
+		},
+		{
+			"id": "sophia.verified-execution-capsule-admission.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/verified-execution-capsule-admission.ts:22",
+			"files": 2,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.verified-execution-capsule.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/content-authority-contract.ts:19",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.verified-skill-overlay.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/agent-runtime/content-authority-contract.ts:18",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		},
+		{
+			"id": "sophia.workspace-chat-host-context.v1",
+			"class": 1,
+			"family": "B",
+			"definedAt": "src/workflow/workspace-chat.ts:103",
+			"files": 3,
+			"testOnly": false,
+			"why": "inputs and outputs of the class-1 built-ins domain-agent-activity-loop-v1 and workspace-chat-v1"
+		},
+		{
+			"id": "sophia.workspace-checkpoint.v1",
+			"class": 3,
+			"family": "N",
+			"definedAt": "src/workspace/provider.ts:5",
+			"files": 1,
+			"testOnly": false,
+			"why": "the prime, checkpoint, materialization, capsule and overlay families are internal (design §1.1, §1.5 'free to change')"
+		}
+	]
+}

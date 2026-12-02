@@ -1,0 +1,1851 @@
+{
+	"schema": "sophia.compute-contract-routes.v1",
+	"about": "Every route of the Sophia Compute API (design: plans/2026-11-11-cloud-4/design/compute-on-cloudflare.md §1.1), generated from contract/inventory/routes.ts and checked against the reference's routers by `pnpm contract:inventory`. Class 1 = contract; 2 = proposed deprecation (disposition = Vera's ruling of 2026-12-01); 3 = internal.",
+	"reference": {
+		"repo": "sophia-labs/choreograph",
+		"tag": "compute-contract-v1",
+		"commit": "57d46c69aa75fe3051dfef64f38f9625a090569b"
+	},
+	"counts": {
+		"routes": 128,
+		"byClass": {
+			"1": 80,
+			"2": 33,
+			"3": 15
+		},
+		"byFamily": {
+			"A": 15,
+			"C": 17,
+			"D": 1,
+			"E": 11,
+			"F": 13,
+			"G": 8,
+			"H": 1,
+			"I": 10,
+			"J": 3,
+			"K": 1,
+			"L": 14,
+			"M": 22,
+			"N": 12
+		}
+	},
+	"routes": [
+		{
+			"id": "A.workflows.list",
+			"method": "GET",
+			"path": "/api/workflows",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/workflows",
+			"source": "src/orchestrator.ts:2348",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "the registry: {workflows: [{name, workflowUri, definitionDigest, inputs, executor, execution, …}]}"
+		},
+		{
+			"id": "A.workflows.schema",
+			"method": "GET",
+			"path": "/api/workflows/{name}/schema",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/([^/]+)\\/schema$",
+			"source": "src/orchestrator.ts:2364",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"choreograph.execution-binding.v1"
+			],
+			"notes": "the api:WorkflowBinding face; 404 {error: {code: unknown_workflow}}"
+		},
+		{
+			"id": "A.workflows.run",
+			"method": "POST",
+			"path": "/api/workflows/run",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/workflows/run",
+			"source": "src/orchestrator.ts:3492",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.invocation-envelope.v1",
+				"sophia.graph-plan.v1"
+			],
+			"notes": "the legacy body {workflow_name, workflow_source?, workflow_args, graph_id, graph_owner} (async 202 {runId}); with `schema` it is the envelope; WORKFLOW_DYNAMIC_SOURCE=1 admits workflow_source"
+		},
+		{
+			"id": "A.invocations",
+			"method": "POST",
+			"path": "/api/invocations",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/invocations",
+			"source": "src/orchestrator.ts:3492",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.invocation-envelope.v1"
+			],
+			"response": [
+				"choreograph.invocation-receipt.v1"
+			],
+			"notes": "the canonical face; programs sync by default, `Prefer: respond-async` → 202"
+		},
+		{
+			"id": "A.runs.list",
+			"method": "GET",
+			"path": "/api/workflows/runs",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/workflows/runs",
+			"source": "src/orchestrator.ts:4821",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "{runs, count}; ?since&limit&status&graph_id; ?view=chat-sessions is the chat list (src/chat-session-routes.ts:43, 104)"
+		},
+		{
+			"id": "A.runs.get",
+			"method": "GET",
+			"path": "/api/workflows/runs/{runId}",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)$",
+			"source": "src/orchestrator.ts:2477",
+			"auth": "owner-or-token",
+			"streaming": "none",
+			"notes": "the journal {header, events}"
+		},
+		{
+			"id": "A.runs.events",
+			"method": "GET",
+			"path": "/api/workflows/runs/{runId}/events",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/events$",
+			"source": "src/orchestrator.ts:2508",
+			"auth": "owner-or-token",
+			"streaming": "sse-or-json",
+			"notes": "Contract A (src/workflow/run-telemetry.ts): SSE with `:ok`, dot-named events, `:eof`; JSON is a bare array with X-Next-Since; ?since=N inclusive, Last-Event-ID + 1"
+		},
+		{
+			"id": "A.runs.agents",
+			"method": "GET",
+			"path": "/api/workflows/runs/{runId}/agents",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/agents$",
+			"source": "src/orchestrator.ts:2633",
+			"auth": "owner-or-token",
+			"streaming": "none",
+			"notes": "{run, agents} (src/workflow/runtime-api.ts:26-80)"
+		},
+		{
+			"id": "A.runs.control",
+			"method": "GET",
+			"path": "/api/workflows/runs/{runId}/control",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/control$",
+			"source": "src/orchestrator.ts:2664",
+			"auth": "owner-or-token",
+			"streaming": "none"
+		},
+		{
+			"id": "A.runs.driver",
+			"method": "POST",
+			"path": "/api/workflows/runs/{runId}/driver",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/driver$",
+			"source": "src/orchestrator.ts:2685",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "claim or release the run's driver lease; 409 with a reason on conflict"
+		},
+		{
+			"id": "A.runs.amendments",
+			"method": "POST",
+			"path": "/api/workflows/runs/{runId}/amendments",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/amendments$",
+			"source": "src/orchestrator.ts:2735",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"choreograph.workflow-beat-decision.v1"
+			],
+			"notes": "skip | reorder | reparameterize | directive; revision- and lease-fenced; 202"
+		},
+		{
+			"id": "A.runs.pause",
+			"method": "POST",
+			"path": "/api/workflows/runs/{runId}/pause",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/pause$",
+			"source": "src/orchestrator.ts:2802",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "202 {run}; the run pauses at its next journey beat. The reference has no resume: a paused run stays paused (no route resumes it; resumeFromRunId is always null)"
+		},
+		{
+			"id": "A.runs.stop",
+			"method": "POST",
+			"path": "/api/workflows/runs/{runId}/stop",
+			"family": "A",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/stop$",
+			"source": "src/orchestrator.ts:2829",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "200 when the run has ended, else 202: {run, alreadyEnded, stoppedSittings}"
+		},
+		{
+			"id": "A.runs.evidence",
+			"method": "GET",
+			"path": "/api/workflows/runs/{runId}/evidence",
+			"family": "A",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/evidence$",
+			"source": "src/orchestrator.ts:2394",
+			"auth": "owner",
+			"streaming": "bytes",
+			"needs": [
+				"s3-evidence"
+			],
+			"notes": "goes with the hoja swarm (B, class 2); 503 without CHOREOGRAPH_EVIDENCE_S3_URL"
+		},
+		{
+			"id": "A.runs.evidence.head",
+			"method": "HEAD",
+			"path": "/api/workflows/runs/{runId}/evidence",
+			"family": "A",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/workflows\\/runs\\/([^/]+)\\/evidence$",
+			"source": "src/orchestrator.ts:2394",
+			"auth": "owner",
+			"streaming": "bytes",
+			"needs": [
+				"s3-evidence"
+			]
+		},
+		{
+			"id": "C.sessions.create-or-continue",
+			"method": "POST",
+			"path": "/api/agent-sessions",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/agent-sessions",
+			"source": "src/orchestrator.ts:2866",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.agent-session-command.v1"
+			],
+			"response": [
+				"choreograph.agent-session-document.v1"
+			],
+			"needs": [
+				"body"
+			],
+			"notes": "docs/agent-session-contract.md §3; src/session-thread-route.ts"
+		},
+		{
+			"id": "C.sessions.thread",
+			"method": "GET",
+			"path": "/api/agent-sessions/thread",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/agent-sessions/thread",
+			"source": "src/orchestrator.ts:2867",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "find a thread's Session, sending nothing (contract §3)"
+		},
+		{
+			"id": "C.sessions.get",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)$",
+			"source": "src/orchestrator.ts:3448",
+			"auth": "owner-or-token",
+			"streaming": "none",
+			"response": [
+				"choreograph.agent-session-document.v1",
+				"choreograph.agent-session-collab.v1"
+			]
+		},
+		{
+			"id": "C.sessions.events",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}/events",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/events$",
+			"source": "src/orchestrator.ts:3043",
+			"auth": "owner-or-token",
+			"streaming": "sse-or-json",
+			"response": [
+				"choreograph.agent-session-event.v1"
+			],
+			"notes": "SSE or JSON with X-Next-Since; 410 resume_point_expired past retention (contract §7.1)"
+		},
+		{
+			"id": "C.sessions.document-ops",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}/document-ops",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/document-ops$",
+			"source": "src/orchestrator.ts:3084",
+			"auth": "owner-or-token",
+			"streaming": "none"
+		},
+		{
+			"id": "C.sessions.headed-close",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/headed-close",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/headed-close$",
+			"source": "src/orchestrator.ts:3103",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "C.sessions.driver",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/driver",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/driver$",
+			"source": "src/orchestrator.ts:3126",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"choreograph.agent-session-control.v1"
+			]
+		},
+		{
+			"id": "C.sessions.steer",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/steer",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/steer$",
+			"source": "src/orchestrator.ts:3159",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "C.sessions.cancel",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/cancel",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/cancel$",
+			"source": "src/orchestrator.ts:3160",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"choreograph.agent-session-cancellation.v1"
+			]
+		},
+		{
+			"id": "C.sessions.commands.post",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/commands",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/commands$",
+			"source": "src/orchestrator.ts:3262",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.agent-session-command.v1"
+			],
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "C.sessions.commands.list",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}/commands",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/commands$",
+			"source": "src/orchestrator.ts:3438",
+			"auth": "owner-or-token",
+			"streaming": "none",
+			"response": [
+				"choreograph.agent-session-command.v1"
+			]
+		},
+		{
+			"id": "C.sessions.commands.cancel",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/commands/{commandId}/cancel",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/commands\\/([^/]+)\\/cancel$",
+			"source": "src/orchestrator.ts:3398",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "C.sessions.schedules.create",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/schedules",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/schedules(?:\\/([^/]+))?(?:\\/cancel)?$",
+			"source": "src/orchestrator.ts:2924",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.agent-session-schedule-create.v1"
+			],
+			"response": [
+				"choreograph.agent-session-schedule-created.v1"
+			],
+			"notes": "definitions {once}, {interval}, {cron, UTC} (src/workflow/runtime-store.ts:1001-1003)"
+		},
+		{
+			"id": "C.sessions.schedules.list",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}/schedules",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/schedules(?:\\/([^/]+))?(?:\\/cancel)?$",
+			"source": "src/orchestrator.ts:2924",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "C.sessions.schedules.get",
+			"method": "GET",
+			"path": "/api/agent-sessions/{sessionId}/schedules/{scheduleId}",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/schedules(?:\\/([^/]+))?(?:\\/cancel)?$",
+			"source": "src/orchestrator.ts:2924",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "C.sessions.schedules.update",
+			"method": "PATCH",
+			"path": "/api/agent-sessions/{sessionId}/schedules/{scheduleId}",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/schedules(?:\\/([^/]+))?(?:\\/cancel)?$",
+			"source": "src/orchestrator.ts:2924",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.agent-session-schedule-control.v1"
+			],
+			"response": [
+				"choreograph.agent-session-schedule-control-receipt.v1"
+			]
+		},
+		{
+			"id": "C.sessions.schedules.cancel",
+			"method": "POST",
+			"path": "/api/agent-sessions/{sessionId}/schedules/{scheduleId}/cancel",
+			"family": "C",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/schedules\\/([^/]+)\\/cancel$",
+			"source": "src/orchestrator.ts:2927",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"choreograph.agent-session-schedule-cancel.v1"
+			],
+			"response": [
+				"choreograph.agent-session-schedule-cancelled.v1"
+			]
+		},
+		{
+			"id": "D.notebooks.mcp",
+			"method": "POST",
+			"path": "/api/notebooks/mcp",
+			"family": "D",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/notebooks/mcp",
+			"source": "src/orchestrator.ts:1158",
+			"auth": "notebook-gateway",
+			"streaming": "mcp",
+			"needs": [
+				"body",
+				"bwrap"
+			],
+			"response": [
+				"sophia.notebook.v1",
+				"sophia.hosted-notebook-run.v1",
+				"choreograph.notebook-projection.v1"
+			],
+			"notes": "MCP over HTTP; eleven tools (src/notebooks/mcp.ts:22-120); 503 unless CHOREOGRAPH_SANDBOX_MODE=bwrap"
+		},
+		{
+			"id": "E.sandboxes.create",
+			"method": "POST",
+			"path": "/api/sandboxes",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "/api/sandboxes",
+			"source": "src/orchestrator.ts:1713",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			],
+			"notes": "non-agent sandboxes; an agent template answers 410"
+		},
+		{
+			"id": "E.sandboxes.list",
+			"method": "GET",
+			"path": "/api/sandboxes",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "/api/sandboxes",
+			"source": "src/orchestrator.ts:1834",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": []
+		},
+		{
+			"id": "E.sandboxes.get",
+			"method": "GET",
+			"path": "/api/sandboxes/{id}",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)$",
+			"source": "src/orchestrator.ts:1854",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.events",
+			"method": "GET",
+			"path": "/api/sandboxes/{id}/events",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/events$",
+			"source": "src/orchestrator.ts:1872",
+			"auth": "owner",
+			"streaming": "sse",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.kill",
+			"method": "POST",
+			"path": "/api/sandboxes/{id}/kill",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/kill$",
+			"source": "src/orchestrator.ts:1899",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.input",
+			"method": "POST",
+			"path": "/api/sandboxes/{id}/input",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/input$",
+			"source": "src/orchestrator.ts:1932",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.close",
+			"method": "POST",
+			"path": "/api/sandboxes/{id}/close",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/close$",
+			"source": "src/orchestrator.ts:1974",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.execute",
+			"method": "POST",
+			"path": "/api/sandboxes/{id}/execute",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/execute$",
+			"source": "src/orchestrator.ts:2009",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.sandboxes.interrupt",
+			"method": "POST",
+			"path": "/api/sandboxes/{id}/interrupt",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sandboxes\\/([^/]+)\\/interrupt$",
+			"source": "src/orchestrator.ts:2051",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"body"
+			]
+		},
+		{
+			"id": "E.templates.list",
+			"method": "GET",
+			"path": "/api/templates",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "/api/templates",
+			"source": "src/orchestrator.ts:1609",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": []
+		},
+		{
+			"id": "E.filesystems.list",
+			"method": "GET",
+			"path": "/api/filesystems",
+			"family": "E",
+			"class": 2,
+			"disposition": "keep-until-bodies-then-deprecate",
+			"server": "choreograph",
+			"matcher": "/api/filesystems",
+			"source": "src/orchestrator.ts:1616",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": []
+		},
+		{
+			"id": "F.models",
+			"method": "GET",
+			"path": "/api/models",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/models",
+			"source": "src/orchestrator.ts:1623",
+			"auth": "owner",
+			"streaming": "none",
+			"response": [
+				"choreograph.chat-models.v1"
+			],
+			"notes": "?view=chat is choreograph.chat-models.v1 (src/chat-model-routes.ts:33); without it the OpenRouter catalogue rows"
+		},
+		{
+			"id": "F.billing.balance",
+			"method": "GET",
+			"path": "/api/billing/balance",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/balance",
+			"source": "src/orchestrator.ts:1488",
+			"auth": "billing-caller",
+			"streaming": "none"
+		},
+		{
+			"id": "F.billing.subscription",
+			"method": "GET",
+			"path": "/api/billing/subscription",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/subscription",
+			"source": "src/orchestrator.ts:1488",
+			"auth": "billing-caller",
+			"streaming": "none"
+		},
+		{
+			"id": "F.billing.usage",
+			"method": "GET",
+			"path": "/api/billing/usage",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/usage",
+			"source": "src/orchestrator.ts:1488",
+			"auth": "billing-caller",
+			"streaming": "none"
+		},
+		{
+			"id": "F.billing.usage-events",
+			"method": "GET",
+			"path": "/api/billing/usage/events",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/usage/events",
+			"source": "src/orchestrator.ts:1488",
+			"auth": "billing-caller",
+			"streaming": "none",
+			"response": [
+				"sophia.usage-explorer.v1"
+			]
+		},
+		{
+			"id": "F.billing.credits-history",
+			"method": "GET",
+			"path": "/api/billing/credits/history",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/credits/history",
+			"source": "src/orchestrator.ts:1488",
+			"auth": "billing-caller",
+			"streaming": "none",
+			"response": [
+				"sophia.credit-history.v1"
+			]
+		},
+		{
+			"id": "F.billing.checkout",
+			"method": "POST",
+			"path": "/api/billing/checkout",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/checkout",
+			"source": "src/orchestrator.ts:1549",
+			"auth": "billing-caller",
+			"streaming": "none",
+			"needs": [
+				"stripe"
+			]
+		},
+		{
+			"id": "F.billing.portal",
+			"method": "POST",
+			"path": "/api/billing/portal",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/billing/portal",
+			"source": "src/orchestrator.ts:1549",
+			"auth": "billing-caller",
+			"streaming": "none",
+			"needs": [
+				"stripe"
+			]
+		},
+		{
+			"id": "F.byok.get",
+			"method": "GET",
+			"path": "/api/me/provider-credentials/openrouter",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/me/provider-credentials/openrouter",
+			"source": "src/orchestrator.ts:1437",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "BYOK (src/openrouter-credentials.ts): {provider, configured, effectiveSource}"
+		},
+		{
+			"id": "F.byok.put",
+			"method": "PUT",
+			"path": "/api/me/provider-credentials/openrouter",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/me/provider-credentials/openrouter",
+			"source": "src/orchestrator.ts:1437",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "BYOK (src/openrouter-credentials.ts): {provider, configured, effectiveSource}"
+		},
+		{
+			"id": "F.byok.delete",
+			"method": "DELETE",
+			"path": "/api/me/provider-credentials/openrouter",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/me/provider-credentials/openrouter",
+			"source": "src/orchestrator.ts:1437",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "BYOK (src/openrouter-credentials.ts): {provider, configured, effectiveSource}"
+		},
+		{
+			"id": "F.stripe.webhook",
+			"method": "POST",
+			"path": "/api/stripe/webhook",
+			"family": "F",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/api/stripe/webhook",
+			"source": "src/orchestrator.ts:1451",
+			"auth": "stripe-signature",
+			"streaming": "none",
+			"needs": [
+				"stripe"
+			],
+			"notes": "the caller is Stripe; the raw body's signature against STRIPE_WEBHOOK_SECRET"
+		},
+		{
+			"id": "F.chat-seeds.create",
+			"method": "POST",
+			"path": "/api/chat-seeds",
+			"family": "F",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "/api/chat-seeds",
+			"source": "src/orchestrator.ts:1691",
+			"auth": "owner",
+			"streaming": "none",
+			"request": [
+				"sophia.chat-seed.v1"
+			],
+			"notes": "superseded by ride's `continues`"
+		},
+		{
+			"id": "G.sessions.create",
+			"method": "POST",
+			"path": "/api/sessions",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "/api/sessions",
+			"source": "src/orchestrator.ts:2088",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.list",
+			"method": "GET",
+			"path": "/api/sessions",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "/api/sessions",
+			"source": "src/orchestrator.ts:2115",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.get",
+			"method": "GET",
+			"path": "/api/sessions/{id}",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)$",
+			"source": "src/orchestrator.ts:2131",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.update",
+			"method": "PATCH",
+			"path": "/api/sessions/{id}",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)$",
+			"source": "src/orchestrator.ts:2148",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.delete",
+			"method": "DELETE",
+			"path": "/api/sessions/{id}",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)$",
+			"source": "src/orchestrator.ts:2172",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.messages",
+			"method": "GET",
+			"path": "/api/sessions/{id}/messages",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)\\/messages$",
+			"source": "src/orchestrator.ts:2191",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "G.sessions.message",
+			"method": "POST",
+			"path": "/api/sessions/{id}/message",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)\\/message$",
+			"source": "src/orchestrator.ts:2221",
+			"auth": "owner",
+			"streaming": "none",
+			"notes": "removed legacy chat execution path: answers 410"
+		},
+		{
+			"id": "G.sessions.abort",
+			"method": "POST",
+			"path": "/api/sessions/{id}/abort",
+			"family": "G",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/sessions\\/([^/]+)\\/abort$",
+			"source": "src/orchestrator.ts:2309",
+			"auth": "owner",
+			"streaming": "none"
+		},
+		{
+			"id": "H.acp",
+			"method": "POST",
+			"path": "/acp",
+			"family": "H",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "/acp",
+			"source": "src/orchestrator.ts:2252",
+			"auth": "owner",
+			"streaming": "acp-sse",
+			"notes": "JSON-RPC over SSE (src/acp/*)"
+		},
+		{
+			"id": "I.evolutions",
+			"method": "GET",
+			"path": "/api/evolutions",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "/api/evolutions",
+			"source": "src/orchestrator.ts:1203",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.agent.embodiments",
+			"method": "GET",
+			"path": "/api/agents/{agentId}/embodiments",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agents\\/([^/]+)\\/(embodiments|activations|evolutions)$",
+			"source": "src/orchestrator.ts:1223",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.agent.activations",
+			"method": "GET",
+			"path": "/api/agents/{agentId}/activations",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agents\\/([^/]+)\\/(embodiments|activations|evolutions)$",
+			"source": "src/orchestrator.ts:1223",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.agent.evolutions",
+			"method": "GET",
+			"path": "/api/agents/{agentId}/evolutions",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agents\\/([^/]+)\\/(embodiments|activations|evolutions)$",
+			"source": "src/orchestrator.ts:1223",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.candidate.get",
+			"method": "GET",
+			"path": "/api/candidates/{candidateId}",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/candidates\\/([^/]+)(?:\\/(promotion-decisions|canary))?$",
+			"source": "src/orchestrator.ts:1253",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.candidate.promotion-decisions",
+			"method": "POST",
+			"path": "/api/candidates/{candidateId}/promotion-decisions",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/candidates\\/([^/]+)(?:\\/(promotion-decisions|canary))?$",
+			"source": "src/orchestrator.ts:1253",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.candidate.canary",
+			"method": "POST",
+			"path": "/api/candidates/{candidateId}/canary",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/candidates\\/([^/]+)(?:\\/(promotion-decisions|canary))?$",
+			"source": "src/orchestrator.ts:1253",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.patch.content",
+			"method": "GET",
+			"path": "/api/patches/{patchSetId}/content",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/patches\\/([^/]+)\\/content$",
+			"source": "src/orchestrator.ts:1333",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.agent.activate",
+			"method": "POST",
+			"path": "/api/agents/{agentId}/activations",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agents\\/([^/]+)\\/(activations|rollbacks)$",
+			"source": "src/orchestrator.ts:1360",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "I.agent.rollback",
+			"method": "POST",
+			"path": "/api/agents/{agentId}/rollbacks",
+			"family": "I",
+			"class": 2,
+			"disposition": "deprecate",
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agents\\/([^/]+)\\/(activations|rollbacks)$",
+			"source": "src/orchestrator.ts:1360",
+			"auth": "owner",
+			"streaming": "none",
+			"needs": [
+				"evolution"
+			]
+		},
+		{
+			"id": "J.effects.claim",
+			"method": "POST",
+			"path": "/internal/effects/claim",
+			"family": "J",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "/internal/effects/claim",
+			"source": "src/internal-jobs/server.ts:172",
+			"auth": "internal-token",
+			"streaming": "none",
+			"notes": "Phanes's; class 1 if external effect workers return"
+		},
+		{
+			"id": "J.effects.get",
+			"method": "GET",
+			"path": "/internal/effects/{effectId}",
+			"family": "J",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "re:^\\/internal\\/effects\\/(effect%3A|effect:)([a-f0-9]{64})(?:\\/(complete))?$",
+			"source": "src/internal-jobs/server.ts:179",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "J.effects.complete",
+			"method": "POST",
+			"path": "/internal/effects/{effectId}/complete",
+			"family": "J",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "re:^\\/internal\\/effects\\/(effect%3A|effect:)([a-f0-9]{64})(?:\\/(complete))?$",
+			"source": "src/internal-jobs/server.ts:179",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "K.health",
+			"method": "GET",
+			"path": "/health",
+			"family": "K",
+			"class": 1,
+			"server": "choreograph",
+			"matcher": "/health",
+			"source": "src/orchestrator.ts:1184",
+			"auth": "none",
+			"streaming": "none",
+			"notes": "{status: 'ok', uptime_seconds, queue, process}"
+		},
+		{
+			"id": "L.sessions.create",
+			"method": "POST",
+			"path": "/sessions",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:83",
+			"auth": "ride",
+			"streaming": "none",
+			"notes": "profile chat (default) or agent; the agent profile needs a body"
+		},
+		{
+			"id": "L.sessions.list",
+			"method": "GET",
+			"path": "/sessions",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:84",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.inspect",
+			"method": "GET",
+			"path": "/sessions/{id}",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:85",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.rename",
+			"method": "PATCH",
+			"path": "/sessions/{id}",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:86",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.delete",
+			"method": "DELETE",
+			"path": "/sessions/{id}",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:87",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.claim",
+			"method": "POST",
+			"path": "/sessions/{id}/claim",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:88",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.release",
+			"method": "POST",
+			"path": "/sessions/{id}/release",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:89",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.commands",
+			"method": "POST",
+			"path": "/sessions/{id}/commands",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:90",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.chimes",
+			"method": "POST",
+			"path": "/sessions/{id}/chimes",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:91",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.sessions.events",
+			"method": "GET",
+			"path": "/sessions/{id}/events",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:92",
+			"auth": "ride",
+			"streaming": "sse-or-json"
+		},
+		{
+			"id": "L.sessions.capsule",
+			"method": "GET",
+			"path": "/sessions/{id}/capsule",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:93",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.account",
+			"method": "GET",
+			"path": "/account",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:94",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.account.grants",
+			"method": "POST",
+			"path": "/account/grants",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:95",
+			"auth": "ride",
+			"streaming": "none"
+		},
+		{
+			"id": "L.health",
+			"method": "GET",
+			"path": "/health",
+			"family": "L",
+			"class": 1,
+			"server": "ride-host",
+			"source": "vh:protocol/ride-v2.md:96",
+			"auth": "none",
+			"streaming": "none"
+		},
+		{
+			"id": "M.choreograph.status",
+			"method": "GET",
+			"path": "/api/choreograph/status",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:101",
+			"auth": "gardend",
+			"streaming": "none",
+			"notes": "{state, configured, proxyMount}; Shrubbery's self-host client reads proxyMount"
+		},
+		{
+			"id": "M.choreograph.start",
+			"method": "POST",
+			"path": "/api/choreograph/start",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:102",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.choreograph.stop",
+			"method": "POST",
+			"path": "/api/choreograph/stop",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:103",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.choreograph.logs",
+			"method": "GET",
+			"path": "/api/choreograph/logs",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:104",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.services.status",
+			"method": "GET",
+			"path": "/api/services/choreograph/status",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:86",
+			"auth": "gardend",
+			"streaming": "none",
+			"notes": "the generic service routes with service_id=choreograph (the `sophia` CLI's)"
+		},
+		{
+			"id": "M.services.start",
+			"method": "POST",
+			"path": "/api/services/choreograph/start",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:90",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.services.stop",
+			"method": "POST",
+			"path": "/api/services/choreograph/stop",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:94",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.services.logs",
+			"method": "GET",
+			"path": "/api/services/choreograph/logs",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:98",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.proxy.root",
+			"method": "ANY",
+			"path": "/services/choreograph",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:110",
+			"auth": "gardend",
+			"streaming": "proxy"
+		},
+		{
+			"id": "M.proxy",
+			"method": "ANY",
+			"path": "/services/choreograph/{path}",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:114",
+			"auth": "gardend",
+			"streaming": "proxy",
+			"notes": "the header contract: x-internal-service, x-user-id, x-sophia-caller-role, x-graph-id, x-graph-owner, x-sophia-graph-role, x-sophia-delegated-token (:37-64, 109-116)"
+		},
+		{
+			"id": "M.runs.list",
+			"method": "GET",
+			"path": "/workflows/runs",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:118",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.runs.start",
+			"method": "POST",
+			"path": "/workflows/runs",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:118",
+			"auth": "gardend",
+			"streaming": "none",
+			"notes": "not in the design's §1.1 M list (the router has .post beside .get)"
+		},
+		{
+			"id": "M.runs.get",
+			"method": "GET",
+			"path": "/workflows/runs/{runId}",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:122",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.runs.events",
+			"method": "GET",
+			"path": "/workflows/runs/{runId}/events",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:126",
+			"auth": "gardend",
+			"streaming": "sse-or-json"
+		},
+		{
+			"id": "M.operations.invoke",
+			"method": "POST",
+			"path": "/g/{graphId}/operations/{operationId}/invoke",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_service_routes.rs:130",
+			"auth": "gardend",
+			"streaming": "none",
+			"request": [
+				"choreograph.invocation-envelope.v1"
+			]
+		},
+		{
+			"id": "M.door.sessions.create",
+			"method": "POST",
+			"path": "/g/{graphId}/agent-sessions",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:84",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.door.sessions.thread",
+			"method": "GET",
+			"path": "/g/{graphId}/agent-sessions/thread",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:85",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.door.sessions.get",
+			"method": "GET",
+			"path": "/g/{graphId}/agent-sessions/{sessionId}",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:86",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.door.sessions.events",
+			"method": "GET",
+			"path": "/g/{graphId}/agent-sessions/{sessionId}/events",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:87",
+			"auth": "gardend",
+			"streaming": "sse-or-json"
+		},
+		{
+			"id": "M.door.sessions.commands.list",
+			"method": "GET",
+			"path": "/g/{graphId}/agent-sessions/{sessionId}/commands",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:88",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.door.sessions.commands.post",
+			"method": "POST",
+			"path": "/g/{graphId}/agent-sessions/{sessionId}/commands",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:88",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "M.door.sessions.commands.cancel",
+			"method": "POST",
+			"path": "/g/{graphId}/agent-sessions/{sessionId}/commands/{commandId}/cancel",
+			"family": "M",
+			"class": 1,
+			"server": "gardend",
+			"source": "gd:src-tauri/src/loopback_session_door.rs:92",
+			"auth": "gardend",
+			"streaming": "none"
+		},
+		{
+			"id": "N.prime-tunnel",
+			"method": "WS",
+			"path": "/api/agent-sessions/{sessionId}/prime-tunnel",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph",
+			"matcher": "re:^\\/api\\/agent-sessions\\/([^/]+)\\/prime-tunnel$",
+			"source": "src/orchestrator.ts:6364",
+			"auth": "owner",
+			"streaming": "websocket"
+		},
+		{
+			"id": "N.phanes.trigger",
+			"method": "POST",
+			"path": "/internal/domain-agents/phanes/trigger",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "/internal/domain-agents/phanes/trigger",
+			"source": "src/internal-jobs/server.ts:153",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.phanes.retire",
+			"method": "POST",
+			"path": "/internal/privacy/phanes/retire",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "/internal/privacy/phanes/retire",
+			"source": "src/internal-jobs/server.ts:159",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.jobs.submit",
+			"method": "POST",
+			"path": "/internal/jobs",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "/internal/jobs",
+			"source": "src/internal-jobs/server.ts:211",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.jobs.stage",
+			"method": "GET",
+			"path": "/internal/jobs/{jobId}/stages/{stage}",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "re:^\\/internal\\/jobs\\/([^/]+)\\/stages\\/([^/]+)(?:\\/(retry|cancel))?$",
+			"source": "src/internal-jobs/server.ts:216",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.jobs.stage.retry",
+			"method": "POST",
+			"path": "/internal/jobs/{jobId}/stages/{stage}/retry",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "re:^\\/internal\\/jobs\\/([^/]+)\\/stages\\/([^/]+)(?:\\/(retry|cancel))?$",
+			"source": "src/internal-jobs/server.ts:216",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.jobs.stage.cancel",
+			"method": "POST",
+			"path": "/internal/jobs/{jobId}/stages/{stage}/cancel",
+			"family": "N",
+			"class": 3,
+			"server": "choreograph-unix",
+			"matcher": "re:^\\/internal\\/jobs\\/([^/]+)\\/stages\\/([^/]+)(?:\\/(retry|cancel))?$",
+			"source": "src/internal-jobs/server.ts:216",
+			"auth": "internal-token",
+			"streaming": "none"
+		},
+		{
+			"id": "N.browser.health",
+			"method": "GET",
+			"path": "/health",
+			"family": "N",
+			"class": 3,
+			"server": "browser-service",
+			"matcher": "/health",
+			"source": "src/browser-service/server.ts:88",
+			"auth": "none",
+			"streaming": "none"
+		},
+		{
+			"id": "N.browser.sessions.create",
+			"method": "POST",
+			"path": "/sessions",
+			"family": "N",
+			"class": 3,
+			"server": "browser-service",
+			"matcher": "/sessions",
+			"source": "src/browser-service/server.ts:94",
+			"auth": "none",
+			"streaming": "none"
+		},
+		{
+			"id": "N.browser.sessions.list",
+			"method": "GET",
+			"path": "/sessions",
+			"family": "N",
+			"class": 3,
+			"server": "browser-service",
+			"matcher": "/sessions",
+			"source": "src/browser-service/server.ts:111",
+			"auth": "none",
+			"streaming": "none"
+		},
+		{
+			"id": "N.browser.sessions.delete",
+			"method": "DELETE",
+			"path": "/sessions/{id}",
+			"family": "N",
+			"class": 3,
+			"server": "browser-service",
+			"matcher": "re:^\\/sessions\\/([^/]+)$",
+			"source": "src/browser-service/server.ts:124",
+			"auth": "none",
+			"streaming": "none"
+		},
+		{
+			"id": "N.browser.sessions.action",
+			"method": "POST",
+			"path": "/sessions/{id}/{action}",
+			"family": "N",
+			"class": 3,
+			"server": "browser-service",
+			"matcher": "re:^\\/sessions\\/([^/]+)\\/(.+)$",
+			"source": "src/browser-service/server.ts:134",
+			"auth": "none",
+			"streaming": "none",
+			"notes": "actions: navigate, read_a11y_tree, act, screenshot, probe"
+		}
+	],
+	"workflows": [
+		{
+			"id": "B.domain-agent-activity-loop-v1",
+			"name": "domain-agent-activity-loop-v1",
+			"family": "B",
+			"class": 1,
+			"source": "src/workflow/script-domain-agent-activity-loop.ts:62",
+			"needs": [
+				"body",
+				"graph"
+			]
+		},
+		{
+			"id": "B.workspace-chat-v1",
+			"name": "workspace-chat-v1",
+			"family": "B",
+			"class": 1,
+			"source": "src/workflow/workspace-chat.ts:102",
+			"needs": [
+				"body",
+				"graph"
+			]
+		},
+		{
+			"id": "B.graph-plan-v1",
+			"name": "graph-plan-v1",
+			"family": "B",
+			"class": 1,
+			"source": "src/workflow/graph-plan.ts:42",
+			"notes": "request faults graph_plan_definition_missing / graph_plan_digest_missing 400, graph_plan_invalid 422, graph_plan_digest_mismatch 409 (src/workflow/script-graph-plan.ts:240-295); a sitting needs a body and a graph"
+		},
+		{
+			"id": "B.hoja-cross-modal-swarm-v1",
+			"name": "hoja-cross-modal-swarm-v1",
+			"family": "B",
+			"class": 2,
+			"disposition": "deprecate",
+			"source": "src/workflow/hoja-swarm.ts",
+			"needs": [
+				"body",
+				"graph"
+			],
+			"notes": "needs the browser service"
+		},
+		{
+			"id": "B.script",
+			"name": "(graph-stored or supplied script)",
+			"family": "B",
+			"class": 1,
+			"source": "src/workflow/harness.ts:115",
+			"notes": "workflow_source with WORKFLOW_DYNAMIC_SOURCE=1; gardend resolves wf:scriptBlock + wf:scriptSha256 (gd:src-tauri/src/workflow_run_mcp.rs:63-100)"
+		}
+	],
+	"tools": [
+		{
+			"route": "D.notebooks.mcp",
+			"class": 1,
+			"source": "src/notebooks/mcp.ts:22-120",
+			"tools": [
+				"capabilities",
+				"list",
+				"read",
+				"edit_cell",
+				"insert_cell",
+				"delete_cell",
+				"create",
+				"import",
+				"export",
+				"runs",
+				"execute"
+			]
+		},
+		{
+			"route": "(gardend /mcp)",
+			"class": 1,
+			"source": "gd:src-tauri/src/workflow_run_mcp.rs:218-370",
+			"tools": [
+				"workflow_run_start",
+				"workflow_run_monitor"
+			]
+		}
+	]
+}
