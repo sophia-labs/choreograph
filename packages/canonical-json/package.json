@@ -10,6 +10,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./canonical": {
+			"types": "./dist/canonical.d.ts",
+			"import": "./dist/canonical.js"
+		},
 		"./golden-vectors.json": "./golden-vectors.json"
 	},
 	"files": [
