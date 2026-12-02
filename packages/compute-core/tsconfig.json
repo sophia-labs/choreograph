@@ -1,0 +1,16 @@
+{
+	"//": "The package's own sources are checked without Node's types (types: []) and with the Workers-like globals only (WebWorker lib): an import of a node: module, or a use of process or Buffer, fails this check. Tests are checked by tsconfig.test.json.",
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "Node16",
+		"moduleResolution": "Node16",
+		"lib": ["ES2022", "WebWorker"],
+		"types": [],
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"resolveJsonModule": true
+	},
+	"include": ["src/**/*.ts"]
+}
