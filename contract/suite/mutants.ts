@@ -7,7 +7,8 @@
  * whose cases still pass is a hole in the suite, and fails this command.
  *
  * It edits `src/` of this checkout in place (and restores it, also on error); it refuses to start if `src/` has
- * uncommitted changes. Run it alone: no other suite run may share the checkout meanwhile.
+ * uncommitted changes. Run it alone: no other suite run may share the checkout meanwhile. `--only <words>` runs the
+ * mutants whose name contains them (and the known.json check).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -159,11 +160,11 @@ const MUTANTS: readonly Mutant[] = [
 		cases: ["C.sessions.commands"],
 	},
 	{
-		name: "the thread lookup never says a thread ended",
+		name: "an unknown thread is a bare not_found",
 		target: "reference-gardend",
 		file: "src/session-thread-route.ts",
-		from: 'state: (await deps.runtime.readAgentSessionLiveness(thread.session_id)) ?? "ended",',
-		to: 'state: "live",',
+		from: 'return fault(404, "thread_not_found", "no session is bound to this thread");',
+		to: 'return fault(404, "not_found", "no session is bound to this thread");',
 		cases: ["C.sessions.thread-lookup"],
 	},
 ];
@@ -202,7 +203,9 @@ function main() {
 	}).trim();
 	if (dirty) throw new Error(`src/ has uncommitted changes; mutants edit it in place:\n${dirty}`);
 	const holes: string[] = [];
-	for (const mutant of MUTANTS) {
+	const onlyIndex = process.argv.indexOf("--only");
+	const only = onlyIndex >= 0 ? process.argv[onlyIndex + 1] : undefined;
+	for (const mutant of MUTANTS.filter((candidate) => !only || candidate.name.includes(only))) {
 		const path = join(REPO_ROOT, mutant.file);
 		const original = readFileSync(path, "utf8");
 		const at = original.indexOf(mutant.from);
