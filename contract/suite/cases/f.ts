@@ -130,7 +130,7 @@ export const F_CASES = defineCases([
 			assert.equal(none.headers.get("cache-control"), "no-store");
 			for (const method of ["PUT", "DELETE"]) {
 				const reply = await http.call(method, path, {
-					rawBody: JSON.stringify({ apiKey: "sk-or-v1-contractcontractcontract" }),
+					rawBody: JSON.stringify({ apiKey: "not-a-key" }),
 				});
 				assert.equal(reply.status, 403, `${method}: ${reply.text}`);
 				assert.deepEqual(reply.json(), { error: "human_bearer_required" });
