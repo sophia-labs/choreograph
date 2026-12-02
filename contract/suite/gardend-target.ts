@@ -201,7 +201,7 @@ export async function startGardendTarget(options: TargetOptions): Promise<Target
 		session: {
 			http: new Http(`${gardend.base}/services/choreograph`, auth),
 			gardend: new Http(gardend.base, auth),
-			provides: new Set<Need>(["dynamic-source", "body", "graph", "gardend", "no-byok-store"]),
+			provides: new Set<Need>(["dynamic-source", "body", "graph", "gardend", "no-byok-store", "no-bwrap"]),
 			describe: gardend.describe,
 			logTail: gardend.logTail,
 			stop: gardend.stop,

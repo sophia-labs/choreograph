@@ -3,6 +3,7 @@
 import type { Case } from "../case.js";
 import { A_CASES } from "./a.js";
 import { C_CASES } from "./c.js";
+import { D_CASES } from "./d.js";
 import { F_CASES } from "./f.js";
 import { INVENTORY_CASES } from "./inventory.js";
 import { K_CASES } from "./k.js";
@@ -13,6 +14,7 @@ export const ALL_CASES: readonly Case[] = [
 	...K_CASES,
 	...A_CASES,
 	...C_CASES,
+	...D_CASES,
 	...F_CASES,
 	...M_CASES,
 ];

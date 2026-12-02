@@ -490,4 +490,30 @@ export const C_CASES = defineCases([
 			);
 		},
 	},
+	{
+		id: "C.sessions.definition-agent.admission",
+		title: "a session for a graph-defined agent (domain-agent-activity-loop-v1) runs only with the owner's proof: without it, 403 owner_proof_required",
+		routes: ["C.sessions.create-or-continue"],
+		workflows: ["B.domain-agent-activity-loop-v1"],
+		needs: ["graph", "body", "gardend"],
+		async run({ http, runTag }) {
+			const threadKey = `contract-definition-${runTag}`;
+			const body = message(threadKey, `${threadKey}-m1`, { agent: { definitionDocumentId: "no-such-definition" } });
+			expectSessionError(await http.post("/api/agent-sessions", body), 403, "owner_proof_required");
+		},
+	},
+	{
+		id: "C.sessions.definition-agent.not-found",
+		title: "with the owner's proof (the door carries it), a definition the graph lacks is 404 definition_not_found (contract §3.2)",
+		routes: ["C.sessions.create-or-continue", "M.door.sessions.create"],
+		needs: ["graph", "body", "gardend"],
+		async run({ gardend, runTag }) {
+			assert.ok(gardend);
+			const threadKey = `contract-definition-missing-${runTag}`;
+			const { graphId: _graphId, ...body } = message(threadKey, `${threadKey}-m1`, {
+				agent: { definitionDocumentId: "no-such-definition" },
+			});
+			expectSessionError(await gardend.post(`/g/${GRAPH}/agent-sessions`, body), 404, "definition_not_found");
+		},
+	},
 ]);

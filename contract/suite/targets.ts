@@ -75,13 +75,14 @@ export function referenceEnvironment(input: {
 	port: number;
 	dataDir: string;
 	secret: string;
+	sandboxMode: "local-native" | "bwrap";
 }): Record<string, string> {
 	return {
 		PATH: process.env.PATH ?? "",
 		HOME: process.env.HOME ?? "",
 		PORT: String(input.port),
 		DATA_DIR: input.dataDir,
-		CHOREOGRAPH_SANDBOX_MODE: "local-native",
+		CHOREOGRAPH_SANDBOX_MODE: input.sandboxMode,
 		CHOREOGRAPH_BIND_HOST: "127.0.0.1",
 		OTEL_SDK_DISABLED: "true",
 		BILLING_FEE_BPS: "0",
@@ -104,7 +105,16 @@ export function describeReference(repoRoot: string, tag: string): string {
 		: `${tag} (${commit.slice(0, 7)})`;
 }
 
+/**
+ * `COMPUTE_CONTRACT_SANDBOX_MODE=bwrap` runs the reference with isolated bodies (Linux with bubblewrap and delegated
+ * cgroups: inside `pnpm dev:vm` on a Mac); the default is local-native, which every host can run.
+ */
+function referenceSandboxMode(): "local-native" | "bwrap" {
+	return process.env.COMPUTE_CONTRACT_SANDBOX_MODE?.trim() === "bwrap" ? "bwrap" : "local-native";
+}
+
 async function startReference(options: TargetOptions): Promise<TargetSession> {
+	const sandboxMode = referenceSandboxMode();
 	const dataDir = mkdtempSync(join(tmpdir(), "compute-contract-reference-"));
 	const port = await freePort();
 	const secret = `contract-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
@@ -113,7 +123,7 @@ async function startReference(options: TargetOptions): Promise<TargetSession> {
 	const child: ChildProcess = spawn(process.execPath, ["--import", "tsx", "src/orchestrator.ts"], {
 		cwd: options.repoRoot,
 		stdio: ["ignore", logFd, logFd],
-		env: referenceEnvironment({ repoRoot: options.repoRoot, port, dataDir, secret }),
+		env: referenceEnvironment({ repoRoot: options.repoRoot, port, dataDir, secret, sandboxMode }),
 	});
 	closeSync(logFd);
 	const base = `http://127.0.0.1:${port}`;
@@ -147,8 +157,15 @@ async function startReference(options: TargetOptions): Promise<TargetSession> {
 		principal === "owner" || principal === "stranger" ? { "x-internal-service": secret, "x-user-id": principal } : {};
 	return {
 		http: new Http(base, auth),
-		provides: new Set<Need>(["direct", "stranger", "dynamic-source", "body", "no-byok-store"]),
-		describe: `${describeReference(options.repoRoot, options.referenceTag)}, local-native, pid ${child.pid}`,
+		provides: new Set<Need>([
+			"direct",
+			"stranger",
+			"dynamic-source",
+			"body",
+			"no-byok-store",
+			sandboxMode === "bwrap" ? "bwrap" : "no-bwrap",
+		]),
+		describe: `${describeReference(options.repoRoot, options.referenceTag)}, ${sandboxMode}, pid ${child.pid}`,
 		logTail,
 		async stop() {
 			await stopChild(child, () => exited);

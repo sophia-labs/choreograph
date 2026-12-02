@@ -12,7 +12,7 @@ import type { Http } from "./http.js";
  * - `stranger`: the suite can act as a second, unrelated user (for 403s).
  * - `dynamic-source`: `workflow_source` is admitted (the reference: `WORKFLOW_DYNAMIC_SOURCE=1`).
  * - `body`: agent bodies run (the reference: local-native pi bodies with its scripted `mock:*` models).
- * - `bwrap`: an isolated (bubblewrap) body, which notebooks and kernels require.
+ * - `bwrap` / `no-bwrap`: bodies are (or are not) isolated by bubblewrap, which notebooks and kernels require.
  * - `graph`: a real gardend graph behind the target (`MNEMOSYNE_MCP_URL`).
  * - `gardend`: a real gardend in front of the target (its own routes, family M).
  * - `cognito-bearer`: the suite holds a person's bearer the target verifies (principal `owner-bearer`).
@@ -26,6 +26,7 @@ export type Need =
 	| "dynamic-source"
 	| "body"
 	| "bwrap"
+	| "no-bwrap"
 	| "graph"
 	| "gardend"
 	| "cognito-bearer"

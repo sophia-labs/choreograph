@@ -84,6 +84,13 @@
 			"status": "open",
 			"date": "2026-12-01",
 			"reason": "Reference bug or unfinished work (for Vera): POST /api/agent-sessions/{id}/cancel answers 202 {applied: true, cascade: {state: 'active', completed_at: null}}, but in local-native mode the cascade does not complete within 20 s: the thread lookup still says 'live' and the thread's next message continues the cancelled session (created: false). docs/agent-session-contract.md §3.1 says a cancelled session has ended for good and the next message creates a new one."
+		},
+		{
+			"target": "reference-gardend",
+			"case": "C.sessions.definition-agent.not-found",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "Reference differs from its contract doc (for Vera): docs/agent-session-contract.md §3.2 names 404 `definition_not_found` in the flat {error, code} form; the reference answers 404 with the invocation's own coded form {error: {code: 'domain_agent_not_provisioned', message, details: {definitionDocumentId}}} (the activity loop's refusal passed through). One of the two must change; the case keeps the doc's."
 		}
 	]
 }

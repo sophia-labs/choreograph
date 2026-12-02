@@ -18,6 +18,8 @@ import { CONTRACT_DIR, REPO_ROOT } from "../inventory/build.js";
 
 interface Mutant {
 	readonly name: string;
+	/** The target the cases run on (default `reference`). */
+	readonly target?: "reference" | "reference-gardend";
 	readonly file: string;
 	readonly from: string;
 	readonly to: string;
@@ -126,9 +128,47 @@ const MUTANTS: readonly Mutant[] = [
 		to: 'if (decision.action !== "skip" || decision.action === "skip") {',
 		cases: ["A.runs.amendments.beats"],
 	},
+	{
+		name: "the internal service may read billing",
+		file: O,
+		from: 'sendJson(response, 403, { error: "billing reads are bearer-only" });',
+		to: 'sendJson(response, 200, { error: "billing reads are bearer-only" });',
+		cases: ["F.billing.refusals"],
+	},
+	{
+		name: "notebooks answer an unisolated host with another word",
+		file: O,
+		from: 'sendJson(response, 503, { error: "Hosted notebooks require isolated sandbox mode" });',
+		to: 'sendJson(response, 501, { error: "Hosted notebooks require isolated sandbox mode" });',
+		cases: ["D.notebooks.unisolated"],
+	},
+	{
+		name: "a duplicate command is answered as new",
+		target: "reference-gardend",
+		file: O,
+		from: 'submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? (submitted.duplicate ? 200 : 202) : 409, {',
+		to: 'submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? 202 : 409, {',
+		cases: ["C.sessions.commands"],
+	},
+	{
+		name: "cancel with nothing running reports something running",
+		target: "reference-gardend",
+		file: O,
+		from: 'nothingRunning: true, code: "nothing_running" });',
+		to: 'nothingRunning: false, code: "nothing_running" });',
+		cases: ["C.sessions.commands"],
+	},
+	{
+		name: "the thread lookup never says a thread ended",
+		target: "reference-gardend",
+		file: "src/session-thread-route.ts",
+		from: 'state: (await deps.runtime.readAgentSessionLiveness(thread.session_id)) ?? "ended",',
+		to: 'state: "live",',
+		cases: ["C.sessions.thread-lookup"],
+	},
 ];
 
-function run(cases: readonly string[], knownPath?: string): Map<string, string> {
+function run(cases: readonly string[], knownPath?: string, target = "reference"): Map<string, string> {
 	const dir = mkdtempSync(join(tmpdir(), "compute-contract-mutant-"));
 	const report = join(dir, "report.json");
 	try {
@@ -139,7 +179,7 @@ function run(cases: readonly string[], knownPath?: string): Map<string, string> 
 				"tsx",
 				join(CONTRACT_DIR, "suite/run.ts"),
 				"--target",
-				"reference",
+				target,
 				"--case",
 				cases.join(","),
 				"--report",
@@ -173,7 +213,7 @@ function main() {
 		writeFileSync(path, original.replace(mutant.from, mutant.to));
 		let outcomes: Map<string, string>;
 		try {
-			outcomes = run(mutant.cases);
+			outcomes = run(mutant.cases, undefined, mutant.target);
 		} finally {
 			writeFileSync(path, original);
 		}
