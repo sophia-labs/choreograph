@@ -17,12 +17,13 @@ import {
 	WF,
 } from "../workflow/graph-plan.js";
 import type { GraphWriter } from "../workflow/graph-writer.js";
-import { compileWorkflow, runWorkflow } from "../workflow/harness.js";
+import { type CompiledWorkflow, compileWorkflow, nativeWorkflow, runWorkflow } from "../workflow/harness.js";
 import { awaitNodeResult, REQUIRED_STRUCTURED_OUTPUT_ERROR } from "../workflow/run-node.js";
 import {
 	buildGraphPlanInputs,
 	finalizeGraphPlanRun,
 	GRAPH_PLAN_SCRIPT,
+	graphPlanBody,
 	graphPlanRunGraphIri,
 	graphPlanRuntimeConstraints,
 	serializeGraphPlanRun,
@@ -416,8 +417,16 @@ describe("graph-plan-v1 compiler", () => {
 			};
 			const stubStore = { get: () => undefined } as unknown as SandboxStore;
 
+			// What the orchestrator registers (lane C2): compute-core's interpreter over the workflow context, the script text
+			// its definition only. The script text itself, run as it was until then, is the reference it must equal.
+			const REGISTERED = nativeWorkflow(GRAPH_PLAN_SCRIPT, graphPlanBody);
+			const SCRIPT_TEXT = compileWorkflow(GRAPH_PLAN_SCRIPT);
+
 			/** `stopped`: sittings the host ends (by label), as the spawner reports them: a terminal state and its words. */
-			const runThePlan = async (stopped: Record<string, { state: string; error_detail: string }> = {}) => {
+			const runThePlan = async (
+				stopped: Record<string, { state: string; error_detail: string }> = {},
+				compiled: CompiledWorkflow = REGISTERED,
+			) => {
 				const plan = compileGraphPlan([...base(), ...book, ...margin, ...classBound]);
 				const digest = graphPlanDigest(plan);
 				const inputs = buildGraphPlanInputs({
@@ -460,11 +469,7 @@ describe("graph-plan-v1 compiler", () => {
 					);
 					return pending;
 				};
-				const run = await runWorkflow(
-					{ runNode, runId: "wfr-typed-1", now: () => clock },
-					compileWorkflow(GRAPH_PLAN_SCRIPT),
-					inputs,
-				);
+				const run = await runWorkflow({ runNode, runId: "wfr-typed-1", now: () => clock }, compiled, inputs);
 				return { plan, inputs, specs, run };
 			};
 
@@ -494,6 +499,24 @@ describe("graph-plan-v1 compiler", () => {
 						store.update(sparql);
 					},
 				}) as unknown as GraphWriter;
+
+			it("runs compute-core's interpreter exactly as the script text ran: the same sittings, in order, and the same run", async () => {
+				assert.deepEqual(REGISTERED.meta, SCRIPT_TEXT.meta, "one meta, parsed from the one text");
+				for (const stopped of [
+					{},
+					{ [`${CLERK} #2`]: { state: "timeout", error_detail: "Stopped after 5 minutes." } },
+				]) {
+					const shared = await runThePlan(stopped, REGISTERED);
+					const text = await runThePlan(stopped, SCRIPT_TEXT);
+					assert.ok(shared.specs.length > 10, "the plan ran its sittings");
+					assert.deepEqual(
+						shared.specs,
+						text.specs,
+						"every agent() call, its prompt and options, in the same order",
+					);
+					assert.deepEqual(shared.run, text.run, "the same output, status, nodes and timings");
+				}
+			});
 
 			it("keeps beside each item the sitting that handed it back, never inside the item the next step sees", async () => {
 				const { specs, run } = await runThePlan();
