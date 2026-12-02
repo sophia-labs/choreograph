@@ -146,8 +146,8 @@ const MUTANTS: readonly Mutant[] = [
 		name: "a duplicate command is answered as new",
 		target: "reference-gardend",
 		file: O,
-		from: 'submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? (submitted.duplicate ? 200 : 202) : 409, {',
-		to: 'submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? 202 : 409, {',
+		from: '!submitted.duplicate && submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? (submitted.duplicate ? 200 : 202) : 409, {',
+		to: '!submitted.duplicate && submitted.record.state === "queued",\n\t\t\t);\n\t\t\tsendJson(response, submitted.accepted ? 202 : 409, {',
 		cases: ["C.sessions.commands"],
 	},
 	{
