@@ -13,7 +13,7 @@ export const K_CASES = defineCases([
 		title: "GET /health answers 200 {status: ok, uptime_seconds, queue, process} without credentials",
 		routes: ["K.health"],
 		async run({ http }) {
-			const body = expectStatus(await http.get("/health", { as: "none" }), 200);
+			const body = expectStatus(await http.get("/health", { as: "public" }), 200);
 			assert.equal(body.status, "ok");
 			assert.equal(typeof body.uptime_seconds, "number");
 			assert.ok(body.uptime_seconds >= 0);

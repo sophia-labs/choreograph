@@ -17,6 +17,7 @@ import type { Http } from "./http.js";
  * - `gardend`: a real gardend in front of the target (its own routes, family M).
  * - `cognito-bearer`: the suite holds a person's bearer the target verifies (principal `owner-bearer`).
  * - `byok-store` / `no-byok-store`: the host has (or has no) provider-credential store configured.
+ * - `schedulable-session`: the suite can open a session whose runtime allows schedules (a `prime` profile).
  * - `stripe`, `evolution`, `s3-evidence`, `provider`: the named external or env-gated surface.
  */
 export type Need =
@@ -30,6 +31,7 @@ export type Need =
 	| "cognito-bearer"
 	| "byok-store"
 	| "no-byok-store"
+	| "schedulable-session"
 	| "stripe"
 	| "evolution"
 	| "s3-evidence"

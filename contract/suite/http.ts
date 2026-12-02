@@ -6,8 +6,12 @@
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 
-/** Who a request acts as. `none` sends no credentials; `owner-bearer` is the owner with a person's bearer. */
-export type Principal = "owner" | "stranger" | "owner-bearer" | "none";
+/**
+ * Who a request acts as. `none` sends no credentials at all; `public` sends the least the target lets through (none
+ * on a direct target; the proxy's own owner credential through gardend, which admits nothing without one);
+ * `owner-bearer` is the owner with a person's bearer.
+ */
+export type Principal = "owner" | "stranger" | "owner-bearer" | "public" | "none";
 
 export interface Reply {
 	readonly method: string;

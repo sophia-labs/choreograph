@@ -343,12 +343,16 @@ export const A_CASES = defineCases([
 				400,
 				"invalid_envelope",
 			);
-			const actor = expectCodedError(
-				await http.post("/api/invocations", envelope(source, { actorRef: "user:someone-else" })),
-				403,
-				"actor_mismatch",
-			);
-			assert.deepEqual(actor.details, { authenticatedActorRef: "user:owner" });
+			// Through a door (gardend locally, the gateway hosted) the door binds actorRef to its caller, so only a
+			// direct target can be shown another actor (family M: M.proxy.binds-invocations).
+			if (has("direct")) {
+				const actor = expectCodedError(
+					await http.post("/api/invocations", envelope(source, { actorRef: "user:someone-else" })),
+					403,
+					"actor_mismatch",
+				);
+				assert.deepEqual(actor.details, { authenticatedActorRef: "user:owner" });
+			}
 			const zero = "0".repeat(64);
 			const digest = expectCodedError(
 				await http.post(

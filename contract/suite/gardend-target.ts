@@ -27,6 +27,9 @@ const DEFAULT_GARDEND = join(
 	"dev/cloud4-validate-engine-20261130/src-tauri/target/validated/gardend-193c238-debug",
 );
 
+/** The graph gardend holds for the cases. */
+export const CONTRACT_GRAPH = "contract";
+
 /** The scripted model the built-in workspace chat answers with on this target (src/mock-llm.ts). */
 export const WORKSPACE_CHAT_MODEL = "mock:done";
 
@@ -140,6 +143,28 @@ export async function startGardendWithReference(options: TargetOptions, binary: 
 				throw new Error(`gardend's Compute was not healthy within 180 s; last status ${last}\n${logTail()}`);
 			await sleep(500);
 		}
+		// The graph the cases address, so the graph-addressed routes (the session door, operations) find it.
+		const created = await fetch(`${base}/mcp`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${key}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "create_graph",
+					arguments: { graph_id: CONTRACT_GRAPH, title: "The contract suite's graph" },
+				},
+			}),
+		});
+		const createdText = await created.text();
+		if (!created.ok || !createdText.includes(`"graph_id\\":\\"${CONTRACT_GRAPH}`)) {
+			throw new Error(`create_graph ${CONTRACT_GRAPH} failed: ${created.status} ${createdText.slice(0, 300)}`);
+		}
 		const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim().split("\n")[0];
 		return {
 			base,
@@ -171,7 +196,7 @@ export async function startGardendTarget(options: TargetOptions): Promise<Target
 	}
 	const gardend = await startGardendWithReference(options, binary);
 	const auth = (principal: Principal): Record<string, string> =>
-		principal === "owner" ? { authorization: `Bearer ${gardend.key}` } : {};
+		principal === "owner" || principal === "public" ? { authorization: `Bearer ${gardend.key}` } : {};
 	return {
 		session: {
 			http: new Http(`${gardend.base}/services/choreograph`, auth),

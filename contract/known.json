@@ -56,6 +56,34 @@
 			"status": "open",
 			"date": "2026-12-01",
 			"reason": "Reference bug (for Vera): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
+		},
+		{
+			"target": "reference-gardend",
+			"case": "K.contract.read",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): GET /api/contract (sophia.compute-contract.v1) is new in the contract (design §6.2 'New, versioned from 1'); the reference at compute-contract-v1 predates it and answers 404 {error: 'Route not found'}. sophia-compute serves it from lane C3; Node Choreograph would serve it only if C2 adds it."
+		},
+		{
+			"target": "reference-gardend",
+			"case": "A.runs.stop.final-sitting",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (for Vera): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
+		},
+		{
+			"target": "reference-gardend",
+			"case": "A.runs.stop.agent-free-journey",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (for Vera): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
+		},
+		{
+			"target": "reference-gardend",
+			"case": "C.sessions.cancel.ends-thread",
+			"status": "open",
+			"date": "2026-12-01",
+			"reason": "Reference bug or unfinished work (for Vera): POST /api/agent-sessions/{id}/cancel answers 202 {applied: true, cascade: {state: 'active', completed_at: null}}, but in local-native mode the cascade does not complete within 20 s: the thread lookup still says 'live' and the thread's next message continues the cancelled session (created: false). docs/agent-session-contract.md §3.1 says a cancelled session has ended for good and the next message creates a new one."
 		}
 	]
 }

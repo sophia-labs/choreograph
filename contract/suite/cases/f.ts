@@ -20,8 +20,13 @@ export const F_CASES = defineCases([
 		title: "GET /api/models answers the model catalogue (no credentials needed); its parameters are checked",
 		routes: ["F.models"],
 		async run({ http }) {
-			const body = expectStatus(await http.get("/api/models?limit=5&sort=id", { as: "none" }), 200);
-			assert.ok(Array.isArray(body.data ?? body.models), `a list of models: ${JSON.stringify(body).slice(0, 300)}`);
+			const body = expectStatus(await http.get("/api/models?limit=5&sort=id", { as: "public" }), 200);
+			for (const field of ["provider", "fetched_at", "auth_configured", "catalog_count", "live_count", "models"]) {
+				assert.ok(field in body, `the catalogue lacks ${field}: ${Object.keys(body).join(", ")}`);
+			}
+			assert.equal(body.provider, "openrouter");
+			assert.ok(Array.isArray(body.models) && body.models.length <= 5, "limit=5");
+			for (const model of body.models) assert.equal(typeof model.id, "string");
 			expectFlatError(await http.get("/api/models?provider=elsewhere"), 400, "Unsupported provider: elsewhere");
 			expectFlatError(await http.get("/api/models?limit=0"), 400, "Invalid limit: 0");
 			expectFlatError(await http.get("/api/models?sort=vibes"), 400, "Invalid sort: vibes");
@@ -33,7 +38,7 @@ export const F_CASES = defineCases([
 		title: "GET /api/models?view=chat answers choreograph.chat-models.v1, or 503 with a stable code when this host has no usable catalogue",
 		routes: ["F.models"],
 		async run({ http }) {
-			const reply = await http.get("/api/models?view=chat", { as: "none" });
+			const reply = await http.get("/api/models?view=chat", { as: "public" });
 			if (reply.status === 503) {
 				const error = expectCodedError(reply, 503, reply.json().error?.code);
 				assert.ok(
@@ -176,10 +181,10 @@ export const F_CASES = defineCases([
 		routes: ["F.stripe.webhook"],
 		async run({ http }) {
 			const event = JSON.stringify({ id: "evt_contract", type: "checkout.session.completed", data: { object: {} } });
-			const unsigned = await http.call("POST", "/api/stripe/webhook", { as: "none", rawBody: event });
+			const unsigned = await http.call("POST", "/api/stripe/webhook", { as: "public", rawBody: event });
 			assert.equal(unsigned.status, 400, unsigned.text);
 			const forged = await http.call("POST", "/api/stripe/webhook", {
-				as: "none",
+				as: "public",
 				rawBody: event,
 				headers: { "stripe-signature": "t=1,v1=0000000000000000000000000000000000000000000000000000000000000000" },
 			});
