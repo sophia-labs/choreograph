@@ -200,6 +200,9 @@ entry is closed. Each entry has a `kind` under the rule above. Today's entries, 
   caller, so `actor_mismatch` is a direct-target answer only.
 - **Routes without credentials.** `GET /api/models` needs no credentials. The billing reads refuse the internal
   service (403 `billing reads are bearer-only`), so Sophia.app has no billing reads today.
+- **gardend may restart its service under load.** Once, with cargo building on the same Mac, gardend answered
+  `503 service_not_ready` ("starting or restarting") in the middle of `C.sessions.commands`. Two reruns passed. The
+  case does not retry: a restart ends the session's body, so a retry would test something else.
 - **A graph plan's run is recorded only for a workflow document.** A raw definition graph that is not one runs, but
   then fails at the end, because gardend refuses to record its results ("not a workflow document").
   `workflow_plan_create` and `workflow_plan_compose` make one.

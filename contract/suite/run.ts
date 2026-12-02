@@ -26,6 +26,17 @@ import { startTarget, TARGET_NAMES, type TargetName } from "./targets.js";
 
 let schedulableCount = 0;
 
+/** The target running now, so a signal (Ctrl-C, a timeout's SIGTERM) stops what the suite started before it exits. */
+let liveSession: TargetSessionLike | undefined;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+	process.once(signal, () => {
+		const session = liveSession;
+		liveSession = undefined;
+		console.error(`\n${signal}: stopping the target the suite started`);
+		void (session ? session.stop() : Promise.resolve()).finally(() => process.exit(130));
+	});
+}
+
 type Outcome = "pass" | "fail" | "skip" | "known" | "unexpected-pass";
 
 interface CaseResult {
@@ -143,6 +154,7 @@ async function main() {
 				continue;
 			}
 			const { session } = start;
+			liveSession = session;
 			targetNotes.push({ target, describe: session.describe });
 			console.log(`  ${session.describe}`);
 			try {
@@ -189,7 +201,10 @@ async function main() {
 					console.log(`\n  ${target}'s log, last lines:\n${session.logTail(25).replace(/^/gm, "    | ")}`);
 				}
 			} finally {
-				await session.stop();
+				if (liveSession === session) {
+					liveSession = undefined;
+					await session.stop();
+				}
 			}
 		}
 	}
