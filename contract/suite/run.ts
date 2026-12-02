@@ -24,6 +24,8 @@ import { coverageGate, type Inventory, validateCaseReferences } from "./coverage
 import { openDifference, readKnown, setNormaliseKeys } from "./known.js";
 import { startTarget, TARGET_NAMES, type TargetName } from "./targets.js";
 
+let schedulableCount = 0;
+
 type Outcome = "pass" | "fail" | "skip" | "known" | "unexpected-pass";
 
 interface CaseResult {
@@ -50,6 +52,9 @@ async function runCase(testCase: Case, session: TargetSessionLike, target: strin
 				http: session.http,
 				...(session.gardend ? { gardend: session.gardend } : {}),
 				...(session.ride ? { ride: session.ride } : {}),
+				...(session.openSchedulableSession
+					? { openSchedulableSession: () => session.openSchedulableSession!(`${runTag}-${++schedulableCount}`) }
+					: {}),
 				target,
 				runTag,
 				has: (need) => session.provides.has(need),

@@ -5,6 +5,7 @@
  */
 
 import type { Http } from "./http.js";
+import type { SchedulableSession } from "./schedulable.js";
 
 /**
  * What a case may need from a target.
@@ -18,7 +19,8 @@ import type { Http } from "./http.js";
  * - `ride`: a ride v2 host on the target (family L: locally vehicle-host under gardend, with pi's faux provider).
  * - `cognito-bearer`: the suite holds a person's bearer the target verifies (principal `owner-bearer`).
  * - `byok-store` / `no-byok-store`: the host has (or has no) provider-credential store configured.
- * - `schedulable-session`: the suite can open a session whose runtime allows schedules (a `prime` profile).
+ * - `schedulable-session`: the target can open a session whose runtime allows schedules (on the reference: a sitting
+ *   naming a `prime` binding with `allowSchedules`, `schedulable.ts`).
  * - `stripe`, `evolution`, `s3-evidence`, `provider`: the named external or env-gated surface.
  */
 export type Need =
@@ -46,6 +48,8 @@ export interface CaseContext {
 	readonly gardend?: Http;
 	/** Ride v2: `/g/<graph>/sessions…` for graph-bound routes, `/account` and `/health` unbound (cases that need `ride`). */
 	readonly ride?: Http;
+	/** Open a session whose runtime allows schedules (cases that need `schedulable-session`). */
+	openSchedulableSession?(): Promise<SchedulableSession>;
 	readonly target: string;
 	/**
 	 * Whether the target provides a need. A case uses it only for a sub-check whose meaning depends on the target's

@@ -29,6 +29,7 @@ import { join } from "node:path";
 import { SERVICE } from "../../deploy/gardend-service-manifest.mjs";
 import type { Need } from "./case.js";
 import { Http, type Principal } from "./http.js";
+import { openReferenceSchedulableSession } from "./schedulable.js";
 import { describeReference, freePort, sleep, stopChild, type TargetOptions, type TargetStart } from "./targets.js";
 
 /** A gardend built and validated for cloud-4 (gardend 193c238); used when COMPUTE_CONTRACT_GARDEND is unset. */
@@ -271,9 +272,11 @@ export async function startGardendTarget(options: TargetOptions): Promise<Target
 		options.log("gardend: no ride host (set COMPUTE_CONTRACT_VEHICLE to a Vehicle checkout); family L skips");
 	const auth = (principal: Principal): Record<string, string> =>
 		principal === "owner" || principal === "public" ? { authorization: `Bearer ${gardend.key}` } : {};
+	const http = new Http(`${gardend.base}/services/choreograph`, auth);
 	return {
 		session: {
-			http: new Http(`${gardend.base}/services/choreograph`, auth),
+			http,
+			openSchedulableSession: (runTag) => openReferenceSchedulableSession(http, options.repoRoot, runTag),
 			gardend: new Http(gardend.base, auth),
 			// Ride v2: graph-bound routes are under /g/<graph>/ (gardend takes the graph off the path and mints x-graph-id).
 			...(gardend.vehicle ? { ride: new Http(`${gardend.base}/services/vehicle`, auth) } : {}),
@@ -284,6 +287,7 @@ export async function startGardendTarget(options: TargetOptions): Promise<Target
 				"gardend",
 				"no-byok-store",
 				"no-bwrap",
+				"schedulable-session",
 				...(gardend.vehicle ? (["ride"] as const) : []),
 			]),
 			describe: gardend.describe,

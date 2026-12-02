@@ -170,6 +170,13 @@ const MUTANTS: readonly Mutant[] = [
 		cases: ["C.sessions.thread-lookup"],
 	},
 	{
+		name: "a created schedule answers 200",
+		file: O,
+		from: "sendJson(response, result.created ? 201 : 200, {",
+		to: "sendJson(response, 200, {",
+		cases: ["C.sessions.schedules.lifecycle"],
+	},
+	{
 		name: "a changed graph plan is refused with another code",
 		target: "reference-gardend",
 		file: "src/workflow/script-graph-plan.ts",

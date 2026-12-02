@@ -17,6 +17,7 @@ import { join } from "node:path";
 import type { Need } from "./case.js";
 import { startGardendTarget } from "./gardend-target.js";
 import { Http, type Principal } from "./http.js";
+import { openReferenceSchedulableSession, type SchedulableSession } from "./schedulable.js";
 
 export const TARGET_NAMES = ["reference", "reference-gardend", "workers-local", "cloudflare"] as const;
 export type TargetName = (typeof TARGET_NAMES)[number];
@@ -26,8 +27,10 @@ export interface TargetSession {
 	readonly http: Http;
 	/** gardend itself, where the target has one (its own routes, family M). */
 	readonly gardend?: Http;
-	/** Ride v2 (family L), on the bound graph's path, where the target serves it. */
+	/** Ride v2 (family L), where the target serves it. */
 	readonly ride?: Http;
+	/** Open a session whose runtime allows schedules (need `schedulable-session`); each implementation its own way. */
+	openSchedulableSession?(runTag: string): Promise<SchedulableSession>;
 	readonly provides: ReadonlySet<Need>;
 	/** What ran, for the report (a commit, a version, a URL). */
 	readonly describe: string;
@@ -157,8 +160,9 @@ async function startReference(options: TargetOptions): Promise<TargetSession> {
 	}
 	const auth = (principal: Principal): Record<string, string> =>
 		principal === "owner" || principal === "stranger" ? { "x-internal-service": secret, "x-user-id": principal } : {};
+	const http = new Http(base, auth);
 	return {
-		http: new Http(base, auth),
+		http,
 		provides: new Set<Need>([
 			"direct",
 			"stranger",
@@ -166,7 +170,9 @@ async function startReference(options: TargetOptions): Promise<TargetSession> {
 			"body",
 			"no-byok-store",
 			sandboxMode === "bwrap" ? "bwrap" : "no-bwrap",
+			"schedulable-session",
 		]),
+		openSchedulableSession: (runTag) => openReferenceSchedulableSession(http, options.repoRoot, runTag),
 		describe: `${describeReference(options.repoRoot, options.referenceTag)}, ${sandboxMode}, pid ${child.pid}`,
 		logTail,
 		async stop() {

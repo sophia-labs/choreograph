@@ -438,7 +438,7 @@ export const C_CASES = defineCases([
 	},
 	{
 		id: "C.sessions.schedules.lifecycle",
-		title: "schedules on a session that allows them: create (201, a replay 200), list, get, PATCH pause (200 {schedule, receipt, applied}), cancel (202, again 200 applied false)",
+		title: "schedules on a session that allows them: create (201; a replay 200), list, get, PATCH pause then resume (200 {schedule, receipt, applied}), cancel (202; again 200 applied false); a bad definition is 400",
 		routes: [
 			"C.sessions.schedules.create",
 			"C.sessions.schedules.list",
@@ -446,48 +446,93 @@ export const C_CASES = defineCases([
 			"C.sessions.schedules.update",
 			"C.sessions.schedules.cancel",
 		],
-		needs: ["graph", "body", "schedulable-session"],
+		needs: ["body", "schedulable-session"],
 		timeoutMs: 120_000,
-		async run({ http, runTag }) {
-			// A session whose runtime profile allows schedules (`prime`, src/agent-runtime/profile.ts). The reference's local
-			// agent defaults and its workspace chat both set allowSchedules: false, so no local session holds one.
-			const threadKey = `contract-schedules-life-${runTag}`;
-			const opened = await open(http, threadKey);
-			await waitForEvent(http, opened.sessionId, terminalFor(`${threadKey}-m1`));
-			const at = (tail: string) => `/api/agent-sessions/${opened.sessionId}/schedules${tail}`;
-			const create = {
-				requestId: `${threadKey}-r1`,
-				scheduleId: `${threadKey}-s1`,
-				definition: { kind: "once", fireAt: Date.now() + 3_600_000 },
-				prompt: { text: "Check in." },
-			};
-			const created = expectStatus(await http.post(at(""), create), 201);
-			assert.deepEqual(keys(created), ["created", "schedule"]);
-			assert.equal(expectStatus(await http.post(at(""), create), 200).created, false);
-			assert.equal(expectStatus(await http.get(at("")), 200).schedules.length, 1);
-			assert.equal(
-				expectStatus(await http.get(at(`/${threadKey}-s1`)), 200).schedule.schedule_id,
-				`${threadKey}-s1`,
-			);
-			const paused = expectStatus(
-				await http.call("PATCH", at(`/${threadKey}-s1`), {
-					body: {
-						schema: "choreograph.agent-session-schedule-control.v1",
-						requestId: `${threadKey}-r2`,
-						action: { kind: "pause" },
-					},
-				}),
-				200,
-			);
-			assert.deepEqual(keys(paused), ["applied", "receipt", "schedule"]);
-			assert.equal(
-				expectStatus(await http.post(at(`/${threadKey}-s1/cancel`), { requestId: `${threadKey}-r3` }), 202).applied,
-				true,
-			);
-			assert.equal(
-				expectStatus(await http.post(at(`/${threadKey}-s1/cancel`), { requestId: `${threadKey}-r3` }), 200).applied,
-				false,
-			);
+		async run(context) {
+			const { http, runTag } = context;
+			assert.ok(context.openSchedulableSession);
+			const session = await context.openSchedulableSession();
+			try {
+				const at = (tail: string) => `/api/agent-sessions/${session.sessionId}/schedules${tail}`;
+				const fireAt = Date.now() + 3_600_000;
+				const create = {
+					requestId: `r1-${runTag}`,
+					scheduleId: `s1-${runTag}`,
+					definition: { kind: "once", fireAt },
+					prompt: { text: "Check in." },
+				};
+				const created = expectStatus(await http.post(at(""), create), 201);
+				assert.deepEqual(keys(created), ["created", "schedule"]);
+				assert.equal(created.created, true);
+				const schedule = created.schedule;
+				assert.deepEqual(keys(schedule), [
+					"cancel_reason",
+					"cancelled_at",
+					"completed_at",
+					"created_at",
+					"definition",
+					"delivery_mode",
+					"fire_count",
+					"label",
+					"next_fire_at",
+					"prompt",
+					"revision",
+					"schedule_id",
+					"session_id",
+					"source",
+					"state",
+					"updated_at",
+				]);
+				assert.equal(schedule.session_id, session.sessionId);
+				assert.deepEqual(schedule.definition, { kind: "once", fireAt });
+				assert.deepEqual(schedule.prompt, { text: "Check in." });
+				assert.equal(schedule.state, "active");
+				assert.equal(schedule.source, "public");
+				assert.equal(schedule.next_fire_at, fireAt);
+				const replay = expectStatus(await http.post(at(""), create), 200);
+				assert.equal(replay.created, false);
+				assert.equal(replay.schedule.schedule_id, schedule.schedule_id);
+				const list = expectStatus(await http.get(at("")), 200);
+				assert.deepEqual(
+					list.schedules.map((entry: any) => entry.schedule_id),
+					[schedule.schedule_id],
+				);
+				assert.equal(expectStatus(await http.get(at(`/${schedule.schedule_id}`)), 200).schedule.state, "active");
+				const control = (requestId: string, kind: string) =>
+					http.call("PATCH", at(`/${schedule.schedule_id}`), {
+						body: { schema: "choreograph.agent-session-schedule-control.v1", requestId, action: { kind } },
+					});
+				const paused = expectStatus(await control(`r2-${runTag}`, "pause"), 200);
+				assert.deepEqual(keys(paused), ["applied", "receipt", "schedule"]);
+				assert.equal(paused.applied, true);
+				assert.equal(paused.schedule.state, "paused");
+				const resumed = expectStatus(await control(`r3-${runTag}`, "resume"), 200);
+				assert.equal(resumed.schedule.state, "active");
+				const cancelled = expectStatus(
+					await http.post(at(`/${schedule.schedule_id}/cancel`), { requestId: `r4-${runTag}` }),
+					202,
+				);
+				assert.deepEqual(keys(cancelled), ["applied", "cancellation", "schedule"]);
+				assert.equal(cancelled.applied, true);
+				assert.equal(cancelled.schedule.state, "cancelled");
+				const again = expectStatus(
+					await http.post(at(`/${schedule.schedule_id}/cancel`), { requestId: `r4-${runTag}` }),
+					200,
+				);
+				assert.equal(again.applied, false);
+				const bad = expectStatus(
+					await http.post(at(""), {
+						...create,
+						requestId: `r5-${runTag}`,
+						scheduleId: `s2-${runTag}`,
+						definition: { kind: "interval", firstFireAt: fireAt, intervalMs: 5 },
+					}),
+					400,
+				);
+				assert.equal(bad.code, "agent_session_schedule_invalid");
+			} finally {
+				await session.close();
+			}
 		},
 	},
 	{
