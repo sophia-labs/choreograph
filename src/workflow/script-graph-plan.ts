@@ -4,10 +4,9 @@
  * The host reads the definition graph, compiles it, and refuses unless the caller names the digest
  * of exactly that compiled plan (the person approved what they saw). Each step runs as an agent that
  * reads the graph and writes only its own memory and Song (`being-geist.ts`), with a host-bound runtime and
- * Agent Ontology, as the workspace chat's Reader does. The script
- * below is the whole interpreter; it walks data and never evaluates anything from the graph. After
- * the run, `finalizeGraphPlanRun` writes what each step produced, and what each check refused, into
- * the run's own named graph.
+ * Agent Ontology, as the workspace chat's Reader does. The interpreter walks data and never evaluates
+ * anything from the graph. After the run, `finalizeGraphPlanRun` writes what each step produced, and
+ * what each check refused, into the run's own named graph.
  *
  * Testimony with provenance (2026-10-20, plans/2026-10-20-typed-objects D5): the record names, per step, the being
  * the host cast for it (`wf:castAgent`), and per item the sitting that handed it back (`wf:sitting`, the node's
