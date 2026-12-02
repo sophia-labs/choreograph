@@ -58,13 +58,25 @@ class-1 route without a case.
 | Target | What it runs | State |
 |---|---|---|
 | `reference` | Node Choreograph from this checkout's `src/` (the tag), started by the suite as `node --import tsx src/orchestrator.ts`. It runs on a free loopback port and a throwaway `DATA_DIR`, in local-native mode, with `x-internal-service` and `x-user-id` (`owner` or `stranger`). It inherits no environment except `PATH` and `HOME`, so no model key and no provider. | runs |
-| `reference-gardend` | A real gardend on a throwaway profile, which supervises the reference as its `choreograph` service under Choreograph's own manifest (`deploy/gardend-service-manifest.mjs`). Only the command is swapped for the source, as `src/test/being-geist.test.ts` does. The suite speaks through `/services/choreograph` with the profile's master key, and creates graph `contract` over MCP. This target has a real graph, so agent sessions run here. | runs |
+| `reference-gardend` | A real gardend on a throwaway profile, which supervises the reference as its `choreograph` service under Choreograph's own manifest (`deploy/gardend-service-manifest.mjs`). Only the command is swapped for the source, as `src/test/being-geist.test.ts` does. The suite speaks through `/services/choreograph` with the profile's master key, and creates graph `contract` over MCP. This target has a real graph, so agent sessions and graph plans run here. With `COMPUTE_CONTRACT_VEHICLE` set to a Vehicle checkout (with `ts/` installed), gardend also runs vehicle-host as its `vehicle` service, so ride v2 (family L) runs here too. | runs |
 | `workers-local` | `sophia-compute` under Miniflare, behind a real gardend | skips until lane C3/C14: set `COMPUTE_WORKERS_LOCAL_BASE` and `COMPUTE_WORKERS_LOCAL_TOKEN` |
 | `cloudflare` | Staging through the door, where `/o/{o}/g/{g}/X` stands for `/api/X` | skips until lane C3: set `COMPUTE_CLOUDFLARE_GRAPH_BASE` and `COMPUTE_CLOUDFLARE_BEARER` |
 
 gardend is not built here. Set `COMPUTE_CONTRACT_GARDEND` to a gardend binary. Without it, the suite uses the
 validated cloud-4 build `~/dev/cloud4-validate-engine-20261130/src-tauri/target/validated/gardend-193c238-debug` when
 that exists, and otherwise skips the target with that reason.
+
+**The ride host (family L).** Ride v2 is not Choreograph's: locally vehicle-host serves it, hosted the door's
+Conversation object, and later sophia-compute (lane C15). The suite runs it as Sophia.app does: under gardend, with
+Vehicle's own manifest. Only the command is swapped for the source entry (`ts/packages/vehicle-host/service/entry.mjs`).
+It also sets `VEHICLE_TEST_FAUX=1`, Vehicle's packaged-service test setting, under which pi's faux provider answers
+every model call ("faux: heard …"), so no model is called and no key is needed. Graph-bound ride routes are reached as
+`/services/vehicle/g/<graph>/…`, from which gardend mints the graph and the role.
+
+```sh
+git -C <vehicle> worktree add ~/dev/vehicle-contract --detach origin/main && pnpm --dir ~/dev/vehicle-contract/ts install
+COMPUTE_CONTRACT_VEHICLE=~/dev/vehicle-contract pnpm contract --target reference-gardend --families L
+```
 
 **Starting and stopping.** The suite starts each target before its cases and stops it after them.
 
@@ -101,7 +113,11 @@ The suite uses these models and no provider.
 - **Agent-free scripts** exercise the run machinery: the journal, events, journey beats, the driver, amendments,
   pause and stop. They are composite workflows with `modelUse: "none"`.
 - **`mock:stall` and `mock:done`** drive sittings, and `CHOREOGRAPH_WORKSPACE_CHAT_MODEL=mock:done` drives the
-  built-in workspace chat.
+  built-in workspace chat and graph-plan sittings.
+- **Graph-plan sittings answer only through `submit()`**, which no scripted model calls. On the reference, a graph
+  plan's sittings are therefore always recorded `wf:Unfit` (each retried once), and the run ends `failed`.
+  `B.graph-plan.run-with-sittings` checks exactly that, and the run graph it writes. A run whose sittings hand back
+  items needs a model that calls `submit()`: a real provider, or pi's faux provider in the new implementation.
 
 For the new implementation (pi's faux provider), the suite's transcripts are these named scripts. One script one way
 would need a `mock:transcript` loader added to the reference; nothing needs one yet.
@@ -123,33 +139,59 @@ targets, and why:
 
 | Declared case | Needs | Why it cannot run here |
 |---|---|---|
-| `D.notebooks.tools` | `bwrap` | The reference serves notebooks only in bubblewrap mode, which needs Linux. On a Mac that means `pnpm dev:vm` (Lima, Ubuntu 22.04), which builds the Rust kernel bridge. It was not provisioned in this lane: no VM exists, and the build would compete with the gardend gate. Inside such a VM, run `COMPUTE_CONTRACT_SANDBOX_MODE=bwrap pnpm contract --target reference --families D`. |
-| `F.billing.reads`, `F.billing.checkout`, `F.byok.set-and-clear` | `cognito-bearer` (+ `stripe`, `byok-store`) | The reference verifies a person's bearer only against Cognito, or against the legacy platform API (`MNEMOSYNE_API_BASE_URL`, which would also make that API its graph backend). BYOK storage is SSM and KMS. None of these exists on a laptop. Hosted, the door's money module serves `/billing/*` (lane C10). |
-| `C.sessions.schedules.lifecycle` | `schedulable-session` | Only a `prime` runtime profile allows schedules. The reference's local agent defaults and its workspace chat both set `allowSchedules: false`, so no local session can hold a schedule. `C.sessions.schedules.refused` covers the routes. |
+| `D.notebooks.tools` | `bwrap` | The reference serves notebooks only in bubblewrap mode, which needs Linux. On a Mac that means `pnpm dev:vm` (Lima, Ubuntu 22.04), which builds the Rust kernel bridge. Not provisioned: when lane C0 came to it, cargo was running on the Mac (another agent's gardend gate), and a Rust build must not compete with it. Inside such a VM, run `COMPUTE_CONTRACT_SANDBOX_MODE=bwrap pnpm contract --target reference --families D`. `D.notebooks.unisolated` covers the route's refusal everywhere else. |
+| `F.billing.reads`, `F.billing.checkout`, `F.byok.set-and-clear` | `cognito-bearer` (+ `stripe`, `byok-store`) | There is no Cognito-free way. The reference resolves a person's bearer only through Cognito's JWKS (`COGNITO_USER_POOL_ID`), or through the retired platform API's `GET /profile/me` (`MNEMOSYNE_API_BASE_URL`, which also makes that API its graph backend). gardend serves no `/profile/me`, and an identity service written for the suite would be a mock. The BYOK store is SSM and KMS (AWS, exited). The refusals every caller meets run everywhere (`F.billing.refusals`, `F.byok.refusals`, `F.byok.store-unconfigured`). Hosted, the door's money module serves `/billing/*` (lane C10). |
+
+**A schedulable session.** Only a `prime` runtime profile allows schedules, and the reference's local agent defaults
+and its workspace chat both refuse them. But local defaults bind only an `agent()` step that names no runtime. The
+reference targets therefore open one as a workflow author can (`suite/schedulable.ts`):
+
+- a sitting names the local `prime` binding with `allowSchedules: true`, and the ontology binding that names the same
+  profile, both computed with the reference's own code;
+- the sitting runs on `mock:stall`, which keeps it open;
+- nothing of the reference changes.
+
+Runtime bindings are class 3, so `openSchedulableSession` is a target hook, and another implementation opens such a
+session its own way (lane C6). `C.sessions.schedules.lifecycle` runs on both reference targets.
+
+## The rule for disagreements (design §6.6, proposed 2026-12-01, Vera may overrule)
+
+When the reference and the documented contract disagree:
+
+1. **A behaviour a client depends on is the contract,** and the document is corrected; the case asserts the reference.
+   - `domain_agent_not_provisioned` for a missing definition (the SPA's fallback keys on it):
+     `docs/agent-session-contract.md` §3.2 is corrected, and `C.sessions.definition-agent.not-found` asserts it.
+   - A second driver claim takes the lease over with epoch + 1 (`A.runs.control.driver`).
+2. **A behaviour no client depends on that contradicts the document is a reference bug.** It is recorded in
+   `known.json` (kind `reference-bug`), the case asserts the document, and sophia-compute implements the document:
+   - a stop always ends the run `stopped`;
+   - a cancel ends a session for good.
+3. **A missing feature is a versioned addition in v1.** It is recorded in `known.json` (kind `v1-addition`), and the
+   case asserts the addition:
+   - idempotency by `idempotencyKey` (`A.invocations.idempotency`);
+   - `GET /api/contract` (`K.contract.read`);
+   - resume after pause. Resume has no case yet: no route for it exists anywhere, and lane C4 defines one and adds its
+     case.
 
 ## Known differences (`known.json`)
 
 An open entry turns that case's failure on that target into `known`. A pass there is news: it fails the run until the
-entry is closed. Today's entries, all observed on the reference:
+entry is closed. Each entry has a `kind` under the rule above. Today's entries, all observed on both reference targets:
 
-- **`K.contract.read`.** `GET /api/contract` is new in v1, and the reference predates it.
-- **`A.runs.stop.final-sitting` and `A.runs.stop.agent-free-journey`.** A stop ends the run `stopped` only when the
-  script then tries another sitting.
-  - A run stopped in its last sitting ends `failed`.
-  - An agent-free journey runs its remaining beats and ends `completed`.
-  - The route and the reference's own banner say "mark the run stopped". `A.runs.stop.sittings` covers the shape the
-    reference does stop (its own test's shape).
-- **`C.sessions.cancel.ends-thread`.** `POST …/cancel` answers 202 with an `active` cascade, but locally the session
-  stays `live`, and the thread's next message continues it. Contract §3.1 says a cancelled session has ended for good.
-- **`C.sessions.definition-agent.not-found`.** The contract doc says `404 definition_not_found`. The reference answers
-  404 `{error: {code: "domain_agent_not_provisioned"}}`.
+- **`v1-addition`.**
+  - `K.contract.read`: `GET /api/contract` is new in v1.
+  - `A.invocations.idempotency`: the reference starts a new run for each repeat of the same envelope.
+- **`reference-bug`.**
+  - `A.runs.stop.final-sitting` and `A.runs.stop.agent-free-journey`: a stop ends the run `stopped` only when the
+    script then tries another sitting. A run stopped in its last sitting ends `failed`, and an agent-free journey runs
+    its remaining beats and ends `completed`. `A.runs.stop.sittings` covers the shape the reference does stop.
+  - `C.sessions.cancel.ends-thread`: `POST …/cancel` answers 202 with an `active` cascade, but locally the session
+    stays `live`, and the thread's next message continues it.
 
 ## Observed, not asserted
 
-- **The reference does not deduplicate invocations by `idempotencyKey`.** The same envelope sent twice starts two
-  runs. Whether the contract should deduplicate is a question for Vera.
-- **There is no resume after pause.** A paused run stays `paused`: no route resumes it, and `resumeFromRunId` is
-  always null. Pause is therefore terminal on the reference. Stopping a paused run ends it `stopped`.
+- **There is no resume after pause** (a v1 addition, above). A paused run stays `paused`: no route resumes it, and
+  `resumeFromRunId` is always null. Stopping a paused run ends it `stopped`.
 - **A second driver claim takes the lease over.** It answers 200 with epoch + 1, not 409. A 409 `not_driver` answers
   the former holder's release or amendment.
 - **Input that fails a workflow's schema is accepted.** `/api/workflows/run` answers 202, and the run then ends
@@ -158,11 +200,15 @@ entry is closed. Today's entries, all observed on the reference:
   caller, so `actor_mismatch` is a direct-target answer only.
 - **Routes without credentials.** `GET /api/models` needs no credentials. The billing reads refuse the internal
   service (403 `billing reads are bearer-only`), so Sophia.app has no billing reads today.
+- **A graph plan's run is recorded only for a workflow document.** A raw definition graph that is not one runs, but
+  then fails at the end, because gardend refuses to record its results ("not a workflow document").
+  `workflow_plan_create` and `workflow_plan_compose` make one.
 
 ## The mutants
 
 `pnpm contract:mutants` edits the reference's `src/` one line at a time, and restores it after each run (and also on
-error).
+error). For ride v2 it edits the Vehicle checkout of `COMPUTE_CONTRACT_VEHICLE` instead. `--only <words>` runs the
+mutants whose names contain them.
 
 - Each edit breaks one behaviour, for example:
   - `?since` made exclusive;
@@ -174,7 +220,7 @@ error).
 - It also adds a false open entry to a copy of `known.json`, and expects the runner to call the pass unexpected.
 - It refuses to start while `src/` has uncommitted changes.
 
-Every mutant is caught (`suite/mutants.ts` lists them). The family-M cases assert gardend's behaviour, which a
+Every mutant is caught (`suite/mutants.ts` lists them, across families A, B, C, D, F, K, L and the inventory). The family-M cases assert gardend's behaviour, which a
 mutation of Choreograph cannot break. Each of them was seen failing while it was written: `graph_not_found`, the coded
 `operation_not_found`, gardend's 401.
 
@@ -182,8 +228,8 @@ mutation of Choreograph cannot break. Each of them was seen failing while it was
 
 1. Add a file under `suite/cases/`, and list it in `suite/cases/index.ts`.
 2. Each case names its `routes` (ids from `routes.json`), its `workflows`, and the `needs` it has beyond HTTP.
-3. Write it against `reference` (or `reference-gardend`) first. A case the reference fails is a bug report: record it
-   in `known.json` with the reason and the date, or fix the case.
+3. Write it against `reference` (or `reference-gardend`) first. A case the reference fails is decided by the rule
+   above: correct the case, or record it in `known.json` with its kind, the reason and the date.
 4. Add a mutant for each new check that a one-line edit of the reference can break. See it caught.
 5. Run `pnpm contract --families <yours>` until it is green and the narrowed gate is green.
 

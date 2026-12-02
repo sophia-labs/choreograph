@@ -369,6 +369,32 @@ export const A_CASES = defineCases([
 				expectUnauthenticated(await http.post("/api/invocations", envelope(source), { as: "none" }));
 		},
 	},
+	{
+		id: "A.invocations.idempotency",
+		title: "v1 addition (design §6.6): a repeat of an envelope with the same idempotencyKey answers the first run (same runId and invocationId) and starts no second run",
+		routes: ["A.invocations", "A.runs.list"],
+		needs: ["dynamic-source"],
+		async run({ http, runTag }) {
+			const graphId = `contract-idem-${runTag}`;
+			const source = quickSource(`contract-idem-${runTag}`);
+			const request = {
+				...envelope(source, { idempotencyKey: `idem-${runTag}` }),
+				graph: { ownerPrincipal: "user:owner", graphId },
+			};
+			const first = await http.post("/api/invocations", request, { headers: { prefer: "respond-async" } });
+			assert.ok(first.status === 202, `first: ${first.status} ${first.text.slice(0, 300)}`);
+			const second = await http.post("/api/invocations", request, { headers: { prefer: "respond-async" } });
+			assert.ok(
+				second.status === 200 || second.status === 202,
+				`repeat: ${second.status} ${second.text.slice(0, 300)}`,
+			);
+			assert.equal(second.json().invocationId, first.json().invocationId);
+			assert.equal(second.json().runId, first.json().runId, "a repeat answers the first run");
+			await waitForRun(http, first.json().runId);
+			const runs = expectStatus(await http.get(`/api/workflows/runs?graph_id=${graphId}`), 200);
+			assert.equal(runs.count, 1, "no second run was started");
+		},
+	},
 	// ── the runs list ─────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		id: "A.runs.list.filters",

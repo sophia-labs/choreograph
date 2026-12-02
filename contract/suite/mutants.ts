@@ -282,6 +282,7 @@ function main() {
 		known.differences.push({
 			target: "reference",
 			case: "K.health.ok",
+			kind: "reference-bug",
 			status: "open",
 			date: "2026-12-01",
 			reason: "a false entry: the mutants check that a pass under an open entry is reported",

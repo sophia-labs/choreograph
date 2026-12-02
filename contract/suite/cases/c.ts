@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { defineCases } from "../case.js";
-import { expectStatus, keys } from "../fixtures.js";
+import { expectCodedError, expectStatus, keys } from "../fixtures.js";
 import type { Http, Reply } from "../http.js";
 
 const SESSION_ID = /^ags_[0-9a-f]{20}$/;
@@ -549,7 +549,7 @@ export const C_CASES = defineCases([
 	},
 	{
 		id: "C.sessions.definition-agent.not-found",
-		title: "with the owner's proof (the door carries it), a definition the graph lacks is 404 definition_not_found (contract §3.2)",
+		title: "with the owner's proof (the door carries it), a definition the graph lacks is 404 domain_agent_not_provisioned, in the invocation's coded form naming the definition (the SPA's fallback keys on it; design §6.6 corrected the doc)",
 		routes: ["C.sessions.create-or-continue", "M.door.sessions.create"],
 		needs: ["graph", "body", "gardend"],
 		async run({ gardend, runTag }) {
@@ -558,7 +558,12 @@ export const C_CASES = defineCases([
 			const { graphId: _graphId, ...body } = message(threadKey, `${threadKey}-m1`, {
 				agent: { definitionDocumentId: "no-such-definition" },
 			});
-			expectSessionError(await gardend.post(`/g/${GRAPH}/agent-sessions`, body), 404, "definition_not_found");
+			const refused = expectCodedError(
+				await gardend.post(`/g/${GRAPH}/agent-sessions`, body),
+				404,
+				"domain_agent_not_provisioned",
+			);
+			assert.deepEqual(refused.details, { definitionDocumentId: "no-such-definition" });
 		},
 	},
 ]);

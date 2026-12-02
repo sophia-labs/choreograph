@@ -13,6 +13,8 @@ import { join } from "node:path";
 export interface KnownDifference {
 	readonly target: string;
 	readonly case: string;
+	/** Under the default rule (design §6.6): the reference contradicts the document, or v1 adds what it lacks. */
+	readonly kind: "reference-bug" | "v1-addition";
 	readonly status: "open" | "closed";
 	readonly date: string;
 	readonly reason: string;
@@ -20,6 +22,7 @@ export interface KnownDifference {
 
 export interface KnownFile {
 	readonly about: string;
+	readonly rule: { readonly date: string; readonly source: string; readonly text: string };
 	readonly normalise: { readonly keys: readonly string[]; readonly why: string };
 	readonly differences: readonly KnownDifference[];
 }
@@ -27,9 +30,14 @@ export interface KnownFile {
 export function readKnown(contractDir: string, file = "known.json"): KnownFile {
 	const known = JSON.parse(readFileSync(join(contractDir, file), "utf8")) as KnownFile;
 	for (const difference of known.differences) {
-		for (const field of ["target", "case", "status", "date", "reason"] as const) {
+		for (const field of ["target", "case", "kind", "status", "date", "reason"] as const) {
 			if (!difference[field])
 				throw new Error(`known.json: a difference lacks '${field}': ${JSON.stringify(difference)}`);
+		}
+	}
+	for (const difference of known.differences) {
+		if (difference.kind !== "reference-bug" && difference.kind !== "v1-addition") {
+			throw new Error(`known.json: kind must be reference-bug or v1-addition: ${JSON.stringify(difference)}`);
 		}
 	}
 	return known;

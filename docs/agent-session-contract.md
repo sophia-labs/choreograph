@@ -191,7 +191,7 @@ message) is not an end.
 | 503 | `owner_proof_unavailable` | a definition agent, and the host has no delegation secret set (section 10) |
 | 403 | `graph_binding_mismatch` | `graphId` names another graph than the door's |
 | 403 | `graph_role_required` | the door named no role for a workspace chat |
-| 404 | `definition_not_found` | `definitionDocumentId` is not a document in this graph |
+| 404 | `domain_agent_not_provisioned` | `definitionDocumentId` is not a Domain Agent definition in this graph; answered in the invocation's coded form, `{"error": {"code", "message", "details": {"definitionDocumentId"}}}` (corrected 2026-12-02 to what Compute answers and the SPA's fallback keys on; it read `definition_not_found`) |
 | 409 | `not_driver` | `kind: "prompt"` from someone who is not the driver |
 | 409 | `command_conflict` | see 3.1 |
 | 409 | `budget_exhausted` | the thread's turns are spent (section 6); the stream also gets `budget.exhausted` |

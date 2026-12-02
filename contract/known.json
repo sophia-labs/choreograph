@@ -1,5 +1,14 @@
 {
-	"about": "Differences recorded per target (design §1.2, §6.2). Each names the target, the case, the reason and the date. An open difference turns that case's failure on that target into 'known'; a pass there is news and fails the run until the entry is closed. A target conforms when every case passes or is listed here with a reason Vera has read. `normalise.keys` is the one list of fields whose values may differ between implementations; cases that compare two bodies replace them first.",
+	"about": "Differences recorded per target (design §1.2, §6.2, §6.6). Each names the target, the case, its kind, the reason and the date. An open difference turns that case's failure on that target into 'known'; a pass there is news and fails the run until the entry is closed. A target conforms when every case passes or is listed here with a reason Vera has read. `normalise.keys` is the one list of fields whose values may differ between implementations; cases that compare two bodies replace them first.",
+	"rule": {
+		"date": "2026-12-01",
+		"source": "plans/2026-11-11-cloud-4/design/compute-on-cloudflare.md §6.6 (Sophia hub), proposed 12-01; Vera may overrule",
+		"text": "Where the reference and the documented contract disagree: a behaviour a client depends on is the contract, and the document is corrected (the case asserts the reference); a behaviour no client depends on that contradicts the document is a reference bug, recorded here as kind 'reference-bug', and sophia-compute implements the document (the case asserts the document); a missing feature is a versioned addition in v1, recorded here as kind 'v1-addition' (the case asserts the addition).",
+		"kinds": {
+			"reference-bug": "the reference contradicts the documented contract; the new implementation follows the document",
+			"v1-addition": "new in compute-contract-v1; the reference does not have it yet"
+		}
+	},
 	"normalise": {
 		"keys": [
 			"runId",
@@ -39,6 +48,7 @@
 		{
 			"target": "reference",
 			"case": "K.contract.read",
+			"kind": "v1-addition",
 			"status": "open",
 			"date": "2026-12-01",
 			"reason": "GET /api/contract (sophia.compute-contract.v1) is new in the contract (design §6.2 'New, versioned from 1'); the reference at compute-contract-v1 predates it and answers 404 {error: 'Route not found'}. sophia-compute serves it from lane C3; Node Choreograph would serve it only if C2 adds it."
@@ -46,20 +56,23 @@
 		{
 			"target": "reference",
 			"case": "A.runs.stop.final-sitting",
+			"kind": "reference-bug",
 			"status": "open",
 			"date": "2026-12-01",
-			"reason": "Reference bug (for Vera): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
+			"reason": "Reference bug (no client depends on it; sophia-compute follows the document, design §6.6): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
 		},
 		{
 			"target": "reference",
 			"case": "A.runs.stop.agent-free-journey",
+			"kind": "reference-bug",
 			"status": "open",
 			"date": "2026-12-01",
-			"reason": "Reference bug (for Vera): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
+			"reason": "Reference bug (no client depends on it; sophia-compute follows the document, design §6.6): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
 		},
 		{
 			"target": "reference-gardend",
 			"case": "K.contract.read",
+			"kind": "v1-addition",
 			"status": "open",
 			"date": "2026-12-01",
 			"reason": "As on the reference (the same Node Choreograph behind gardend's door): GET /api/contract (sophia.compute-contract.v1) is new in the contract (design §6.2 'New, versioned from 1'); the reference at compute-contract-v1 predates it and answers 404 {error: 'Route not found'}. sophia-compute serves it from lane C3; Node Choreograph would serve it only if C2 adds it."
@@ -67,30 +80,42 @@
 		{
 			"target": "reference-gardend",
 			"case": "A.runs.stop.final-sitting",
+			"kind": "reference-bug",
 			"status": "open",
 			"date": "2026-12-01",
-			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (for Vera): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (no client depends on it; sophia-compute follows the document, design §6.6): the route and its banner say a stop marks the run stopped, but the reference ends it `stopped` only when the script then tries another sitting (src/workflow/run-stop.ts: the refusal is at assertWorkflowCanSchedule; the reference's own test src/test/sitting-autostop.test.ts has a sitting after the stopped ones). A run stopped during its last sitting ends `failed` (the killed sitting is an error, the script returns). Case A.runs.stop.sittings covers the shape the reference does stop."
 		},
 		{
 			"target": "reference-gardend",
 			"case": "A.runs.stop.agent-free-journey",
+			"kind": "reference-bug",
 			"status": "open",
 			"date": "2026-12-01",
-			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (for Vera): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Reference bug (no client depends on it; sophia-compute follows the document, design §6.6): stop refuses only new sittings, so a journey's agent-free beats run on after it; the stop's reply waits for the tail and the run ends `completed` with stopRequestedAt and stoppedBy set. On Cloudflare a stop terminates the Workflow instance, so the new implementation will end it `stopped`; the case records the intended contract."
 		},
 		{
 			"target": "reference-gardend",
 			"case": "C.sessions.cancel.ends-thread",
+			"kind": "reference-bug",
 			"status": "open",
 			"date": "2026-12-01",
-			"reason": "Reference bug or unfinished work (for Vera): POST /api/agent-sessions/{id}/cancel answers 202 {applied: true, cascade: {state: 'active', completed_at: null}}, but in local-native mode the cascade does not complete within 20 s: the thread lookup still says 'live' and the thread's next message continues the cancelled session (created: false). docs/agent-session-contract.md §3.1 says a cancelled session has ended for good and the next message creates a new one."
+			"reason": "Reference bug (no client depends on it; sophia-compute follows the document, design §6.6): POST /api/agent-sessions/{id}/cancel answers 202 {applied: true, cascade: {state: 'active', completed_at: null}}, but in local-native mode the cascade does not complete within 20 s: the thread lookup still says 'live' and the thread's next message continues the cancelled session (created: false). docs/agent-session-contract.md §3.1 says a cancelled session has ended for good and the next message creates a new one."
+		},
+		{
+			"target": "reference",
+			"case": "A.invocations.idempotency",
+			"kind": "v1-addition",
+			"status": "open",
+			"date": "2026-12-02",
+			"reason": "Idempotency by the envelope's idempotencyKey is a v1 addition (design §6.6): the reference starts a new run for each repeat of the same envelope; sophia-compute answers a repeat with the first run."
 		},
 		{
 			"target": "reference-gardend",
-			"case": "C.sessions.definition-agent.not-found",
+			"case": "A.invocations.idempotency",
+			"kind": "v1-addition",
 			"status": "open",
-			"date": "2026-12-01",
-			"reason": "Reference differs from its contract doc (for Vera): docs/agent-session-contract.md §3.2 names 404 `definition_not_found` in the flat {error, code} form; the reference answers 404 with the invocation's own coded form {error: {code: 'domain_agent_not_provisioned', message, details: {definitionDocumentId}}} (the activity loop's refusal passed through). One of the two must change; the case keeps the doc's."
+			"date": "2026-12-02",
+			"reason": "As on the reference (the same Node Choreograph behind gardend's door): Idempotency by the envelope's idempotencyKey is a v1 addition (design §6.6): the reference starts a new run for each repeat of the same envelope; sophia-compute answers a repeat with the first run."
 		}
 	]
 }
