@@ -170,6 +170,22 @@ const MUTANTS: readonly Mutant[] = [
 		cases: ["C.sessions.thread-lookup"],
 	},
 	{
+		name: "a changed graph plan is refused with another code",
+		target: "reference-gardend",
+		file: "src/workflow/script-graph-plan.ts",
+		from: '"graph_plan_digest_mismatch",',
+		to: '"graph_plan_changed",',
+		cases: ["B.graph-plan.request-faults", "B.graph-plan.run-with-sittings"],
+	},
+	{
+		name: "the run graph names an unfit sitting otherwise",
+		target: "reference-gardend",
+		file: "src/workflow/script-graph-plan.ts",
+		from: "a wf:Unfit ; wf:partOfRun",
+		to: "a wf:Refused ; wf:partOfRun",
+		cases: ["B.graph-plan.run-with-sittings"],
+	},
+	{
 		name: "a ride release by a non-holder answers another code",
 		repo: "vehicle",
 		target: "reference-gardend",
