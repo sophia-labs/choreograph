@@ -30,6 +30,7 @@
  * here.
  */
 
+import { WorkflowPausedError } from "@sophia-labs/compute-core/faults";
 import { CANONICAL_AGENT_ID } from "../agent-subject/agent-ontology.js";
 import type { GraphWriter } from "./graph-writer.js";
 import {
@@ -38,7 +39,6 @@ import {
 	type ChildInvocationRunner,
 	InvocationFault,
 } from "./invocation.js";
-import { WorkflowPausedError } from "./runtime-control.js";
 import type { WorkflowBeatAmendmentKind, WorkflowBeatDecision } from "./runtime-store.js";
 import type { AgentNodeResult, AgentNodeSpec, NodeRunner } from "./types.js";
 

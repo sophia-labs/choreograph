@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
+import { bindObserver, HOST_BOUND_OBSERVER_TOOLS } from "@sophia-labs/compute-core/observer";
 import { isDestructive } from "./acp/destructive.js";
 import { requiredScopesFromToolMeta } from "./agent-runtime/agent-mode.js";
 import type { HostedAuthContext } from "./auth.js";
@@ -93,41 +94,9 @@ export const READ_ONLY_MNEMOSYNE_TOOLS: ReadonlySet<string> = new Set([
 	"surface",
 ]);
 
-/**
- * The Geist tools whose observer names whose memory, Song or valuations a call reads or writes (gardend reads
- * `observer_agent_id` / `observerAgentId`). The same list as the body's (`packages/agent-body/src/host-tools.ts`), so
- * an honest body sees no change.
- */
-export const HOST_BOUND_OBSERVER_TOOLS: ReadonlySet<string> = new Set([
-	"remember",
-	"recall",
-	"music",
-	"sing",
-	"context_bundle",
-	"value",
-	"revaluate",
-	"get_important_blocks",
-]);
-
-const OBSERVER_SELECTORS = ["observer_agent_id", "observerAgentId"] as const;
-
-/**
- * The observer is the host's, as the graph is: a caller's observer is dropped from every call, and an observer tool
- * names the bound witness. Otherwise a body could read or write another being's memory, or, with no observer, the
- * graph's commons. gardend admits a Compute's memory writes (`memory.write.observed`) only for a call that names an
- * agent observer, and it is this binding that makes that agent the being itself
- * (`plans/2026-10-20-typed-objects/notes-geist-for-beings.md` §3).
- */
-function bindObserver(
-	observer: string | undefined,
-	tool: string,
-	arguments_: Record<string, unknown>,
-): Record<string, unknown> {
-	if (observer === undefined) return arguments_;
-	const bound = { ...arguments_ };
-	for (const key of OBSERVER_SELECTORS) delete bound[key];
-	return HOST_BOUND_OBSERVER_TOOLS.has(tool) ? { ...bound, observer_agent_id: observer } : bound;
-}
+// The observer binding (`HOST_BOUND_OBSERVER_TOOLS`, `bindObserver`) is compute-core's (lane C2, 2026-12-02): the
+// Cloudflare host's graph port keeps the same security property with the same code.
+export { HOST_BOUND_OBSERVER_TOOLS };
 
 /**
  * Wrap a HostedMnemosyneProxy as the "mnemosyne" CapabilityBackend.

@@ -1,3 +1,4 @@
+import { type InvocationErrorEnvelope, InvocationFault } from "@sophia-labs/compute-core/faults";
 import Ajv, { type ErrorObject, type ValidateFunction } from "ajv";
 
 export const EXECUTION_BINDING_SCHEMA = "choreograph.execution-binding.v1" as const;
@@ -132,31 +133,9 @@ export interface ChildInvocationResultV1 {
 /** A host-mediated nested invocation runner. */
 export type ChildInvocationRunner = (request: ChildInvocationRequestV1) => Promise<ChildInvocationResultV1>;
 
-export interface InvocationErrorEnvelope {
-	readonly code: string;
-	readonly message: string;
-	readonly details?: unknown;
-}
-
-export class InvocationFault extends Error {
-	constructor(
-		readonly code: string,
-		message: string,
-		readonly status: number,
-		readonly details?: unknown,
-	) {
-		super(message);
-		this.name = "InvocationFault";
-	}
-
-	toEnvelope(): InvocationErrorEnvelope {
-		return {
-			code: this.code,
-			message: this.message,
-			...(this.details === undefined ? {} : { details: this.details }),
-		};
-	}
-}
+// The coded refusal lives in compute-core's leaf module (lane C2, 2026-12-02), so the Cloudflare host throws the same
+// class and this module's Ajv stays out of its closure.
+export { type InvocationErrorEnvelope, InvocationFault };
 
 interface WorkflowExecutionMeta {
 	readonly name: string;

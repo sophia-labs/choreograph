@@ -6,11 +6,11 @@
 	"packageManager": "pnpm@10.34.5",
 	"scripts": {
 		"build": "pnpm --filter @sophia-labs/canonical-json build && tsc -b src/browser-service/tsconfig.json && tsc -p tsconfig.acp.json",
-		"check": "pnpm --filter @sophia-labs/canonical-json build && pnpm exec biome check src packages/canonical-json packages/agent-body && pnpm exec tsc -b --pretty false",
+		"check": "pnpm --filter @sophia-labs/canonical-json build && pnpm exec biome check src packages/canonical-json packages/agent-body packages/compute-core && pnpm --filter @sophia-labs/compute-core check && pnpm exec tsc -b --pretty false",
 		"check:types": "node scripts/check-types.mjs",
 		"dev:local-native": "CHOREOGRAPH_SANDBOX_MODE=local-native DATA_DIR=.data/local-native tsx src/orchestrator.ts",
-		"test": "pnpm --filter @sophia-labs/canonical-json build && pnpm --filter @sophia-labs/canonical-json test && pnpm --filter @sophia-labs/choreograph-agent-body test && tsx --test src/test/*.test.ts",
-		"test:linux": "pnpm --filter @sophia-labs/canonical-json build && pnpm --filter @sophia-labs/canonical-json test && pnpm --filter @sophia-labs/choreograph-agent-body test && tsx --test --test-concurrency=1 src/test/*.test.ts",
+		"test": "pnpm --filter @sophia-labs/canonical-json build && pnpm --filter @sophia-labs/canonical-json test && pnpm --filter @sophia-labs/compute-core test && pnpm --filter @sophia-labs/choreograph-agent-body test && tsx --test src/test/*.test.ts",
+		"test:linux": "pnpm --filter @sophia-labs/canonical-json build && pnpm --filter @sophia-labs/canonical-json test && pnpm --filter @sophia-labs/compute-core test && pnpm --filter @sophia-labs/choreograph-agent-body test && tsx --test --test-concurrency=1 src/test/*.test.ts",
 		"dev:vm": "scripts/vm/dev.sh",
 		"vm:up": "scripts/vm/up.sh",
 		"vm:shell": "scripts/vm/shell.sh",
@@ -27,6 +27,7 @@
 	"dependencies": {
 		"@aws-sdk/client-ssm": "3.1048.0",
 		"@sophia-labs/canonical-json": "workspace:*",
+		"@sophia-labs/compute-core": "workspace:*",
 		"@earendil-works/pi-agent-core": "0.79.7",
 		"@earendil-works/pi-ai": "0.79.7",
 		"@libsql/client": "^0.17.3",

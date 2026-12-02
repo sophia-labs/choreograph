@@ -147,6 +147,24 @@ export function compileWorkflow(source: string): CompiledWorkflow {
 	return { meta, body, source, bodySource: stripped };
 }
 
+/**
+ * A built-in whose body is host code, not script text: its `meta` is parsed from `source` exactly as
+ * `compileWorkflow` parses it, and `source` stays the definition the registry digests (`scriptSha256`), but nothing is
+ * evaluated. `graph-plan-v1` registers this way (lane C2, 2026-12-02): its body is compute-core's `interpretGraphPlan`,
+ * which the Cloudflare host, where `new Function` is refused, runs too.
+ */
+export function nativeWorkflow(source: string, body: CompiledBody): CompiledWorkflow {
+	const metaMatch = META_RE.exec(source);
+	if (!metaMatch) {
+		throw new Error("workflow script has no `export const meta = { … }` block");
+	}
+	const meta = evalMetaLiteral(metaMatch[1]);
+	if (!meta.name || typeof meta.name !== "string") {
+		throw new Error("workflow `meta.name` is required and must be a string");
+	}
+	return { meta, body, source, bodySource: source.replace(FIRST_EXPORT_RE, "") };
+}
+
 /** Parse the data-only `meta` object without executing author-provided code. */
 function evalMetaLiteral(literal: string): WorkflowMeta {
 	const value = JSON5.parse(literal) as unknown;

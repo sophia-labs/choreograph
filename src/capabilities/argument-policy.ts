@@ -6,7 +6,9 @@
  * the cell. A policy returns a reason to refuse, or undefined to admit.
  */
 
-export type HostArgumentPolicyName = "workspace-writer-v1";
+import type { HostArgumentPolicyName } from "@sophia-labs/compute-core/agent-mode";
+
+export type { HostArgumentPolicyName };
 
 export const HOST_ARGUMENT_POLICIES: ReadonlySet<HostArgumentPolicyName> = new Set(["workspace-writer-v1"]);
 

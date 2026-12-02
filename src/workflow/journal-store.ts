@@ -27,104 +27,24 @@
  */
 
 import type { Row } from "@libsql/client";
+import type {
+	AppendEventInput,
+	CreateRunInput,
+	FinishRunInput,
+	RunEvent,
+	RunEventType,
+	RunHeader,
+	RunStatus,
+} from "@sophia-labs/compute-core/journal";
 import { LibsqlStore } from "../persistence/libsql-store.js";
 import type { RunMeta, RunTelemetryEmitter } from "./run-telemetry.js";
-import type { RunRecord } from "./types.js";
 
-// ─── Event vocabulary ────────────────────────────────────────────────────────
+// ─── Event vocabulary and row shapes ──────────────────────────────────────────
+// The journal's model (the event enum, the header and event rows, the inputs of createRun/appendEvent/finishRun) is
+// compute-core's (lane C2, 2026-12-02), shared with the Cloudflare host's Run Durable Object; this module keeps the
+// libSQL store.
 
-/**
- * Run-event enum (v1.1). Core 8 values are EXECUTION facts, not workflow
- * constructs — do NOT add wf: model values here. (`token_usage` is the terminal
- * SpawnResult rollup, NOT a mid-node incremental stream.)
- *
- * v1.1 additions:
- *   `phase_entered` / `phase_exited` — emitted by the interpreter's `phase()`
- *     shim; payload carries `{ phaseIndex, phaseTitle }`.
- *   `log` — emitted by the interpreter's `log()` shim; payload carries `{ msg }`.
- * These travel through the same per-run serial writer as node events and are
- * projected onto Contract A `phase.entered` / `phase.exited` / `log` on the
- * SSE wire. They do NOT affect the wf: RDF fold (provenance.ts ignores them).
- */
-export type RunEventType =
-	| "run_started"
-	| "node_queued"
-	| "node_started"
-	| "tool_call"
-	// 2026-10-20: a tool call's outcome, `{ gate, isError }` (never its result). Journals before this have none.
-	| "tool_result"
-	| "token_usage"
-	| "node_done"
-	| "run_done"
-	| "error"
-	// v1.1 — interpreter-level phase / log promotion
-	| "phase_entered"
-	| "phase_exited"
-	| "log";
-
-/** Run-header status: the RunRecord union plus the in-flight `running` state. */
-export type RunStatus = RunRecord["status"] | "running";
-
-// ─── Row shapes ─────────────────────────────────────────────────────────────
-
-export interface RunHeader {
-	run_id: string;
-	workflow_name: string;
-	graph_id: string;
-	owner_user_id: string;
-	status: RunStatus;
-	started_at: number;
-	ended_at: number | null;
-	duration_ms: number | null;
-	agent_count: number | null;
-	total_tokens: number | null;
-	synthesis_doc_id: string | null;
-	/** JSON escape valve — arbitrary header-level facts. */
-	payload: unknown;
-}
-
-export interface RunEvent {
-	run_id: string;
-	seq: number;
-	ts: number;
-	type: RunEventType;
-	sandbox_id: string | null;
-	label: string | null;
-	phase_index: number | null;
-	/** JSON escape valve — the event-specific payload. */
-	payload: unknown;
-}
-
-/** What a caller hands to `createRun`. */
-export interface CreateRunInput {
-	run_id: string;
-	workflow_name: string;
-	graph_id: string;
-	owner_user_id: string;
-	started_at: number;
-	status?: RunStatus;
-	payload?: unknown;
-}
-
-/** What a caller hands to `appendEvent` (seq + run_id are assigned/provided here). */
-export interface AppendEventInput {
-	type: RunEventType;
-	ts?: number;
-	sandbox_id?: string | null;
-	label?: string | null;
-	phase_index?: number | null;
-	payload?: unknown;
-}
-
-/** What a caller hands to `finishRun`. */
-export interface FinishRunInput {
-	status: RunStatus;
-	ended_at: number;
-	duration_ms: number;
-	agent_count: number;
-	total_tokens: number;
-	synthesis_doc_id?: string | null;
-}
+export type { AppendEventInput, CreateRunInput, FinishRunInput, RunEvent, RunEventType, RunHeader, RunStatus };
 
 export interface JournalStoreOptions {
 	/**

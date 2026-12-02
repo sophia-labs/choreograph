@@ -7,6 +7,7 @@
  */
 
 import { Type } from "@earendil-works/pi-ai";
+import type { WorkflowTerminalStatus } from "@sophia-labs/compute-core/journal";
 import type {
 	ContentAuthorityBindingV1,
 	VerifiedExecutionCapsuleV1,
@@ -23,7 +24,7 @@ import type { ExecutionBindingV1, InvocationReceiptV1 } from "./invocation.js";
 import type { EffectReceiptV1 } from "./proposed-effect.js";
 
 export type NodeState = "done" | "truncated" | "error";
-export type WorkflowTerminalStatus = "completed" | "failed" | "stopped" | "paused";
+export type { WorkflowTerminalStatus };
 
 // ─── Per-node capability declarations ───────────────────────────────────
 //

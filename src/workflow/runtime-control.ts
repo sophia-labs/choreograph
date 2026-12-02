@@ -9,6 +9,13 @@
 
 import { createHash } from "node:crypto";
 import {
+	isWorkflowPausedError,
+	isWorkflowStoppedError,
+	stoppedSittingWords,
+	WorkflowPausedError,
+	WorkflowStoppedError,
+} from "@sophia-labs/compute-core/faults";
+import {
 	type ContentAuthorityAdmissionPort,
 	isIContentAuthorityNode,
 } from "../agent-runtime/content-authority-runtime.js";
@@ -23,53 +30,15 @@ import {
 } from "./runtime-store.js";
 import type { AgentNodeResult, AgentNodeSpec, NodeRunner } from "./types.js";
 
-export class WorkflowPausedError extends Error {
-	readonly code = "workflow_paused";
-
-	constructor(
-		readonly runId: string,
-		readonly frontier: WorkflowFrontier,
-	) {
-		super(`workflow ${runId} paused at ${frontier.kind}${frontier.nodeKey ? `:${frontier.nodeKey}` : ""}`);
-		this.name = "WorkflowPausedError";
-	}
-}
-
-/**
- * A run its owner stopped: thrown at the next safe point instead of starting a sitting, and caught by the harness,
- * which marks the run `stopped` (never resumable, unlike a pause).
- */
-export class WorkflowStoppedError extends Error {
-	readonly code = "workflow_stopped";
-
-	constructor(
-		readonly runId: string,
-		readonly frontier: WorkflowFrontier,
-		readonly stoppedBy: string | null,
-	) {
-		super(stoppedSittingWords(stoppedBy));
-		this.name = "WorkflowStoppedError";
-	}
-}
-
-export function isWorkflowStoppedError(err: unknown): err is WorkflowStoppedError {
-	return (
-		err instanceof WorkflowStoppedError ||
-		Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === "workflow_stopped")
-	);
-}
-
-/** What a sitting ended by its run's stop records ("Stopped by owner."). */
-export function stoppedSittingWords(stoppedBy: string | null | undefined): string {
-	return stoppedBy ? `Stopped by ${stoppedBy}.` : "Stopped.";
-}
-
-export function isWorkflowPausedError(err: unknown): err is WorkflowPausedError {
-	return (
-		err instanceof WorkflowPausedError ||
-		Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === "workflow_paused")
-	);
-}
+// The pause and stop errors live in compute-core's leaf module (lane C2, 2026-12-02): the interpreter's primitives and
+// the Cloudflare host throw and catch them without this module's closure (the runtime store).
+export {
+	isWorkflowPausedError,
+	isWorkflowStoppedError,
+	stoppedSittingWords,
+	WorkflowPausedError,
+	WorkflowStoppedError,
+};
 
 export interface RuntimeNodeRunnerDeps {
 	runtime: WorkflowRuntimeStore;

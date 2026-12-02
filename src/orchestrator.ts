@@ -166,7 +166,7 @@ import { buildIngestRequest, postEmporiumIngest, resolveEmporiumIngestBaseUrl } 
 import { startHostedGitHubEffectWorkerFromEnv } from "./workflow/github-effect-hosted.js";
 import type { GraphWriter } from "./workflow/graph-writer.js";
 import { makeHostedGraphWriter, readOnlyGraphWriter } from "./workflow/graph-writer.js";
-import { compileWorkflow, runWorkflow } from "./workflow/harness.js";
+import { compileWorkflow, nativeWorkflow, runWorkflow } from "./workflow/harness.js";
 import {
 	type ExecutionBindingInput,
 	INVOCATION_ENVELOPE_SCHEMA,
@@ -249,6 +249,7 @@ import {
 	buildGraphPlanInputs,
 	finalizeGraphPlanRun,
 	GRAPH_PLAN_SCRIPT,
+	graphPlanBody,
 	loadApprovedGraphPlan,
 	parseGraphPlanRequest,
 	readGraphPlanHostContext,
@@ -291,7 +292,8 @@ import { GitWorktreeProvider } from "./workspace/git-workspace-provider.js";
 const DOMAIN_AGENT_ACTIVITY_LOOP_COMPILED = compileWorkflow(DOMAIN_AGENT_ACTIVITY_LOOP_SCRIPT);
 const HOJA_SWARM_COMPILED = compileWorkflow(HOJA_SWARM_SCRIPT);
 const WORKSPACE_CHAT_COMPILED = compileWorkflow(WORKSPACE_CHAT_SCRIPT);
-const GRAPH_PLAN_COMPILED = compileWorkflow(GRAPH_PLAN_SCRIPT);
+// graph-plan-v1 runs compute-core's interpreter as host code; its script text is its definition (and digest) only.
+const GRAPH_PLAN_COMPILED = nativeWorkflow(GRAPH_PLAN_SCRIPT, graphPlanBody);
 
 /**
  * sha256 (hex) of the compiled workflow SOURCE — a property of the workflow

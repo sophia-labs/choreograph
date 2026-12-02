@@ -84,13 +84,15 @@ test -f "$REPO_ROOT/packages/canonical-json/dist/index.js" || die "packages/cano
 
 # ── 2. Stage the orchestrator: what hosted ships (src without tests), plus the manifests pnpm installs from ──
 APP="$STAGE/choreograph"
-mkdir -p "$APP/packages/canonical-json"
+mkdir -p "$APP/packages/canonical-json" "$APP/packages/compute-core"
 cp -R "$REPO_ROOT/src" "$APP/src"
 rm -rf "$APP/src/test" "$APP/src/Dockerfile"* "$APP/src/docker-compose.yml" "$APP/src/browser-service/test"
 find "$APP/src" -name '*.test.ts' -delete
 cp "$REPO_ROOT/package.json" "$REPO_ROOT/pnpm-lock.yaml" "$REPO_ROOT/.npmrc" "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$APP/"
 (cd "$REPO_ROOT/packages/canonical-json" && cp -R package.json README.md golden-vectors.json dist "$APP/packages/canonical-json/")
-{ printf 'packages:\n  - packages/canonical-json\n'; supported_architectures; } > "$APP/pnpm-workspace.yaml"
+# compute-core is consumed as TypeScript source (tsx runs it), like src/.
+(cd "$REPO_ROOT/packages/compute-core" && cp -R package.json README.md src "$APP/packages/compute-core/")
+{ printf 'packages:\n  - packages/canonical-json\n  - packages/compute-core\n'; supported_architectures; } > "$APP/pnpm-workspace.yaml"
 
 echo "==> Installing the orchestrator's production dependencies (hoisted)"
 (cd "$APP" && pnpm install --prod --frozen-lockfile --ignore-scripts --config.node-linker=hoisted --reporter=append-only)

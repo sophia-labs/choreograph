@@ -12,6 +12,25 @@ import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Row, Transaction } from "@libsql/client";
 import { canonicalJson } from "@sophia-labs/canonical-json";
+import type { WorkflowFrontier } from "@sophia-labs/compute-core/faults";
+// The row shapes the run projections read, and the frontier, are compute-core's (lane C2, 2026-12-02), shared with
+// the Cloudflare host; this store keeps them as it always has.
+import type {
+	AgentSessionBudgetAccountRecord,
+	AgentSessionBudgetDimension,
+	AgentSessionBudgetLedgerEntryKind,
+	AgentSessionBudgetLedgerEntryRecord,
+	AgentSessionBudgetSnapshot,
+	AgentSessionBudgetVectorV1,
+	AgentSessionControlMutationResult,
+	AgentSessionDocumentOp,
+	AgentSessionEvent,
+	AgentSessionLifecycleState,
+	AgentSessionRecord,
+	AgentSessionStatus,
+	WorkflowInstanceRecord,
+	WorkflowRuntimeStatus,
+} from "@sophia-labs/compute-core/run-records";
 import { type AgentModeRefV1, isModeIri, validateAgentModeRef } from "../agent-runtime/agent-mode.js";
 import type {
 	AgentSessionScheduleControlReceiptV1,
@@ -110,81 +129,26 @@ import {
 } from "./session-transcript.js";
 import type { AgentNodeResult, AgentNodeSpec, WorkflowTerminalStatus } from "./types.js";
 
-/** `stopping`: a stop was asked for and the run's live sittings are being ended; it becomes `stopped`. */
-export type WorkflowRuntimeStatus = "running" | "pausing" | "paused" | "resuming" | "stopping" | WorkflowTerminalStatus;
+export type {
+	AgentSessionBudgetAccountRecord,
+	AgentSessionBudgetDimension,
+	AgentSessionBudgetLedgerEntryKind,
+	AgentSessionBudgetLedgerEntryRecord,
+	AgentSessionBudgetSnapshot,
+	AgentSessionBudgetVectorV1,
+	AgentSessionControlMutationResult,
+	AgentSessionDocumentOp,
+	AgentSessionEvent,
+	AgentSessionLifecycleState,
+	AgentSessionRecord,
+	AgentSessionStatus,
+	WorkflowFrontier,
+	WorkflowInstanceRecord,
+	WorkflowRuntimeStatus,
+};
+
 /** A run that has ended for good: nothing drives it, and a stop leaves it as it is. A paused run may still be stopped. */
 export const WORKFLOW_ENDED: ReadonlySet<string> = new Set(["completed", "failed", "stopped"]);
-/** Latest durable run outcome. Body residency/passivation is not a Session outcome. */
-export type AgentSessionStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type AgentSessionLifecycleState = "open" | "closing" | "closed" | "faulted";
-
-export interface WorkflowFrontier {
-	kind: "before-node" | "after-node" | "before-beat" | "after-beat" | "run-started" | "run-finished";
-	nodeKey?: string;
-	sessionId?: string;
-	label?: string;
-	phaseIndex?: number;
-	beatId?: string;
-	ts: number;
-}
-
-export interface WorkflowInstanceRecord {
-	run_id: string;
-	workflow_name: string;
-	graph_id: string;
-	owner_user_id: string;
-	status: WorkflowRuntimeStatus;
-	source_sha256: string | null;
-	source_text: string | null;
-	inputs_json: string;
-	resume_from_run_id: string | null;
-	frontier_json: string | null;
-	pause_requested_at: number | null;
-	pause_reason: string | null;
-	/** When a stop was asked for, by whom (the owner's user id), and in what words: set once, never cleared. */
-	stop_requested_at: number | null;
-	stop_requested_by: string | null;
-	stop_reason: string | null;
-	started_at: number;
-	updated_at: number;
-	ended_at: number | null;
-	payload_json: string | null;
-}
-
-export interface AgentSessionRecord {
-	session_id: string;
-	run_id: string;
-	owner_user_id: string;
-	graph_owner_principal: string;
-	graph_id: string;
-	workflow_name: string;
-	node_key: string;
-	label: string;
-	phase_index: number;
-	agent_id: string | null;
-	sandbox_id: string | null;
-	model: string;
-	family_root_session_id: string;
-	status: AgentSessionStatus;
-	lifecycle_state: AgentSessionLifecycleState;
-	frontier_json: string | null;
-	result_json: string | null;
-	lifecycle_terminal_digest: string | null;
-	document_json: string;
-	created_at: number;
-	updated_at: number;
-	completed_at: number | null;
-}
-
-export interface AgentSessionEvent {
-	session_id: string;
-	seq: number;
-	ts: number;
-	type: string;
-	causation_id: string | null;
-	command_id: string | null;
-	payload: unknown;
-}
 
 /**
  * An immutable, host-owned family edge between two durable Agent Sessions.
@@ -295,57 +259,6 @@ export interface AgentSessionChildBudgetAllocationRecord {
 	created_at: number;
 	held_at: number | null;
 	settled_at: number | null;
-}
-
-/** The five host-enforced dimensions shared by runtime bindings and child slices. */
-export interface AgentSessionBudgetVectorV1 {
-	readonly turns: number;
-	readonly wallTimeMs: number;
-	readonly tokens: number;
-	readonly costUsdMicros: number;
-	readonly artifactBytes: number;
-}
-
-export type AgentSessionBudgetDimension = keyof AgentSessionBudgetVectorV1;
-
-export interface AgentSessionBudgetAccountRecord {
-	readonly session_id: string;
-	readonly limit: AgentSessionBudgetVectorV1;
-	readonly reserved: AgentSessionBudgetVectorV1;
-	readonly spent: AgentSessionBudgetVectorV1;
-	readonly exhausted: boolean;
-	readonly revision: number;
-	readonly created_at: number;
-	readonly updated_at: number;
-}
-
-export type AgentSessionBudgetLedgerEntryKind =
-	| "account_opened"
-	| "child_allocated"
-	| "child_settled"
-	| "child_released"
-	| "inference_reserved"
-	| "inference_settled"
-	| "inference_indeterminate"
-	| "inference_released";
-
-/** Immutable accounting testimony. Every entry carries every dimension, including zero deltas. */
-export interface AgentSessionBudgetLedgerEntryRecord {
-	readonly entry_id: string;
-	readonly session_id: string;
-	readonly ordinal: number;
-	readonly kind: AgentSessionBudgetLedgerEntryKind;
-	readonly reference_id: string;
-	readonly reserved_delta: AgentSessionBudgetVectorV1;
-	readonly spent_delta: AgentSessionBudgetVectorV1;
-	readonly detail: unknown;
-	readonly created_at: number;
-}
-
-export interface AgentSessionBudgetSnapshot {
-	readonly account: AgentSessionBudgetAccountRecord;
-	readonly available: AgentSessionBudgetVectorV1;
-	readonly entries: readonly AgentSessionBudgetLedgerEntryRecord[];
 }
 
 export type AgentSessionInferenceReservationState = "reserved" | "settled" | "indeterminate" | "released";
@@ -858,17 +771,6 @@ export interface KernelReplayWitness {
 	readonly createdAt: number;
 }
 
-export interface AgentSessionDocumentOp {
-	session_id: string;
-	rev: number;
-	change_id: string;
-	ts: number;
-	actor: string;
-	kind: string;
-	patch: unknown;
-	document: Record<string, unknown>;
-}
-
 export interface AgentSessionDriverLease {
 	holder: string;
 	clientId: string;
@@ -1376,16 +1278,6 @@ export interface OfferEffectHandoffInput {
 	approval?: unknown;
 	effectIndex: number;
 	now: number;
-}
-
-export interface AgentSessionControlMutationResult {
-	session: AgentSessionRecord;
-	document: Record<string, unknown>;
-	events: AgentSessionEvent[];
-	documentOp?: AgentSessionDocumentOp;
-	applied: boolean;
-	driver: string | null;
-	reason?: "not_driver" | "stale_claim";
 }
 
 export interface CreateWorkflowInstanceInput {
