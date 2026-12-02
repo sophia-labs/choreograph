@@ -48,7 +48,10 @@ export const K_CASES = defineCases([
 			const workflows = new Set((body.workflows as any[]).map((workflow) => workflow.name));
 			for (const workflow of inventory.workflows) {
 				if (workflow.name.startsWith("(")) continue;
-				assert.ok(workflows.has(workflow.name), `the capabilities document does not name workflow ${workflow.name}`);
+				assert.ok(
+					workflows.has(workflow.name),
+					`the capabilities document does not name workflow ${workflow.name}`,
+				);
 			}
 		},
 	},

@@ -20,7 +20,9 @@
 		"test:vm": "scripts/vm/run.sh scripts/test-linux-delegated.sh",
 		"build:gardend-service": "node deploy/build-gardend-service.mjs",
 		"contract": "tsx contract/suite/run.ts",
-		"contract:inventory": "tsx contract/inventory/build.ts"
+		"contract:inventory": "tsx contract/inventory/build.ts",
+		"contract:mutants": "tsx contract/suite/mutants.ts",
+		"contract:check": "tsc -p contract/tsconfig.json && biome check contract"
 	},
 	"dependencies": {
 		"@aws-sdk/client-ssm": "3.1048.0",

@@ -38,7 +38,18 @@ const JOURNAL_HEADER_KEYS = [
 	"workflow_name",
 ];
 const JOURNAL_EVENT_KEYS = ["label", "payload", "phase_index", "run_id", "sandbox_id", "seq", "ts", "type"];
-const TELEMETRY_KEYS = ["nodeId", "payload", "phaseIndex", "phaseTitle", "resultRef", "runId", "seq", "ts", "type", "workflowName"];
+const TELEMETRY_KEYS = [
+	"nodeId",
+	"payload",
+	"phaseIndex",
+	"phaseTitle",
+	"resultRef",
+	"runId",
+	"seq",
+	"ts",
+	"type",
+	"workflowName",
+];
 /** The run projection (src/workflow/runtime-api.ts:26-80). */
 const RUN_PROJECTION_KEYS = [
 	"endedAt",
@@ -102,7 +113,8 @@ async function waitForLiveSitting(http: Http, runId: string, timeoutMs = 30_000)
 	for (;;) {
 		const body = (await http.get(`/api/workflows/runs/${runId}/agents`)).json();
 		if (body.agents?.some((agent: any) => agent.status === "running")) return;
-		if (Date.now() > deadline) throw new Error(`run ${runId} never had a running sitting: ${JSON.stringify(body).slice(0, 400)}`);
+		if (Date.now() > deadline)
+			throw new Error(`run ${runId} never had a running sitting: ${JSON.stringify(body).slice(0, 400)}`);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 	}
 }
@@ -128,12 +140,13 @@ export const A_CASES = defineCases([
 		id: "A.workflows.list.registry",
 		title: "GET /api/workflows lists every registered workflow with its URI, digest, inputs and execution binding",
 		routes: ["A.workflows.list"],
-		async run({ http }) {
-			expectUnauthenticated(await http.get("/api/workflows", { as: "none" }));
+		async run({ http, has }) {
+			if (has("direct")) expectUnauthenticated(await http.get("/api/workflows", { as: "none" }));
 			const body = expectStatus(await http.get("/api/workflows"), 200);
 			assert.deepEqual(keys(body), ["workflows"]);
 			const names = body.workflows.map((workflow: any) => workflow.name);
-			for (const name of BUILT_INS) assert.ok(names.includes(name), `the registry lacks ${name}: ${names.join(", ")}`);
+			for (const name of BUILT_INS)
+				assert.ok(names.includes(name), `the registry lacks ${name}: ${names.join(", ")}`);
 			for (const workflow of body.workflows) {
 				assert.equal(workflow.workflowUri, `urn:sophia:wf:${workflow.name}`);
 				assert.match(workflow.definitionDigest, HEX64);
@@ -149,22 +162,38 @@ export const A_CASES = defineCases([
 		title: "GET /api/workflows/{name}/schema answers the WorkflowBinding face of each built-in; an unknown name is 404 unknown_workflow",
 		routes: ["A.workflows.schema"],
 		workflows: ["B.graph-plan-v1"],
-		async run({ http }) {
+		async run({ http, has }) {
 			const registry = expectStatus(await http.get("/api/workflows"), 200).workflows;
 			for (const name of BUILT_INS) {
 				const face = expectStatus(await http.get(`/api/workflows/${name}/schema`), 200);
-				for (const field of ["name", "workflowUri", "definitionDigest", "executor", "execution", "inputSchema", "outputSchema"]) {
+				for (const field of [
+					"name",
+					"workflowUri",
+					"definitionDigest",
+					"executor",
+					"execution",
+					"inputSchema",
+					"outputSchema",
+				]) {
 					assert.ok(field in face, `${name}/schema lacks ${field}: ${keys(face).join(", ")}`);
 				}
 				assert.equal(face.name, name);
-				assert.equal(face.definitionDigest, registry.find((workflow: any) => workflow.name === name).definitionDigest);
+				assert.equal(
+					face.definitionDigest,
+					registry.find((workflow: any) => workflow.name === name).definitionDigest,
+				);
 				assert.equal(face.execution.schema, "choreograph.execution-binding.v1");
 			}
 			const plan = expectStatus(await http.get("/api/workflows/graph-plan-v1/schema"), 200);
 			assert.deepEqual([...plan.inputSchema.required].sort(), ["definition", "digest"]);
-			const unknown = expectCodedError(await http.get("/api/workflows/no-such-workflow/schema"), 404, "unknown_workflow");
+			const unknown = expectCodedError(
+				await http.get("/api/workflows/no-such-workflow/schema"),
+				404,
+				"unknown_workflow",
+			);
 			assert.deepEqual(unknown.details, { name: "no-such-workflow" });
-			expectUnauthenticated(await http.get("/api/workflows/graph-plan-v1/schema", { as: "none" }));
+			if (has("direct"))
+				expectUnauthenticated(await http.get("/api/workflows/graph-plan-v1/schema", { as: "none" }));
 		},
 	},
 	// ── starting runs ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -211,7 +240,7 @@ export const A_CASES = defineCases([
 		id: "A.workflows.run.refusals",
 		title: "POST /api/workflows/run refuses an unknown workflow and a missing workflow_name (400 invalid_request), and no credentials (401)",
 		routes: ["A.workflows.run"],
-		async run({ http }) {
+		async run({ http, has }) {
 			const unknown = expectCodedError(
 				await http.post("/api/workflows/run", { workflow_name: "no-such-workflow", graph_id: "contract" }),
 				400,
@@ -219,7 +248,10 @@ export const A_CASES = defineCases([
 			);
 			assert.equal(unknown.message, "unknown workflow: no-such-workflow");
 			expectCodedError(await http.post("/api/workflows/run", { graph_id: "contract" }), 400, "invalid_request");
-			expectUnauthenticated(await http.post("/api/workflows/run", { workflow_name: "graph-plan-v1" }, { as: "none" }));
+			if (has("direct"))
+				expectUnauthenticated(
+					await http.post("/api/workflows/run", { workflow_name: "graph-plan-v1" }, { as: "none" }),
+				);
 		},
 	},
 	{
@@ -278,7 +310,10 @@ export const A_CASES = defineCases([
 		async run({ http, runTag }) {
 			const source = quickSource(`contract-invoke-async-${runTag}`);
 			const request = envelope(source);
-			const body = expectStatus(await http.post("/api/invocations", request, { headers: { prefer: "respond-async" } }), 202);
+			const body = expectStatus(
+				await http.post("/api/invocations", request, { headers: { prefer: "respond-async" } }),
+				202,
+			);
 			assert.deepEqual(keys(body), ["graph_id", "invocationId", "runId", "status", "workflowId"]);
 			assert.equal(body.invocationId, request.invocationId);
 			assert.equal(body.status, "running");
@@ -290,7 +325,7 @@ export const A_CASES = defineCases([
 		title: "the envelope's faults: invalid_envelope 400, actor_mismatch 403, definition_digest_mismatch 409 with details",
 		routes: ["A.invocations"],
 		needs: ["dynamic-source"],
-		async run({ http, runTag }) {
+		async run({ http, runTag, has }) {
 			const source = quickSource(`contract-invoke-faults-${runTag}`);
 			const noSchema = expectCodedError(
 				await http.post("/api/invocations", { ...envelope(source), schema: undefined }),
@@ -298,8 +333,16 @@ export const A_CASES = defineCases([
 				"invalid_envelope",
 			);
 			assert.equal(noSchema.message, "expected schema 'choreograph.invocation-envelope.v1'");
-			expectCodedError(await http.post("/api/invocations", envelope(source, { invocationId: "has spaces" })), 400, "invalid_envelope");
-			expectCodedError(await http.post("/api/invocations", envelope(source, { cause: { kind: "telepathy" } })), 400, "invalid_envelope");
+			expectCodedError(
+				await http.post("/api/invocations", envelope(source, { invocationId: "has spaces" })),
+				400,
+				"invalid_envelope",
+			);
+			expectCodedError(
+				await http.post("/api/invocations", envelope(source, { cause: { kind: "telepathy" } })),
+				400,
+				"invalid_envelope",
+			);
 			const actor = expectCodedError(
 				await http.post("/api/invocations", envelope(source, { actorRef: "user:someone-else" })),
 				403,
@@ -310,13 +353,16 @@ export const A_CASES = defineCases([
 			const digest = expectCodedError(
 				await http.post(
 					"/api/invocations",
-					envelope(source, { target: { workflowName: `contract-invoke-faults-${runTag}`, definitionDigest: zero } }),
+					envelope(source, {
+						target: { workflowName: `contract-invoke-faults-${runTag}`, definitionDigest: zero },
+					}),
 				),
 				409,
 				"definition_digest_mismatch",
 			);
 			assert.deepEqual(digest.details, { expected: zero, actual: sha256(source) });
-			expectUnauthenticated(await http.post("/api/invocations", envelope(source), { as: "none" }));
+			if (has("direct"))
+				expectUnauthenticated(await http.post("/api/invocations", envelope(source), { as: "none" }));
 		},
 	},
 	// ── the runs list ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -325,7 +371,7 @@ export const A_CASES = defineCases([
 		title: "GET /api/workflows/runs answers {runs, count}, scoped by graph_id, limit and status, owner-only; bad parameters are 400",
 		routes: ["A.runs.list"],
 		needs: ["dynamic-source", "stranger"],
-		async run({ http, runTag }) {
+		async run({ http, runTag, has }) {
 			const graphId = `contract-list-${runTag}`;
 			const ok = await startRun(http, quickSource(`contract-list-ok-${runTag}`), { n: 1 }, { graphId });
 			const bad = await startRun(http, failingSource(`contract-list-bad-${runTag}`), {}, { graphId });
@@ -342,13 +388,16 @@ export const A_CASES = defineCases([
 				failed.runs.map((run: any) => run.runId ?? run.run_id),
 				[bad.runId],
 			);
-			const stranger = expectStatus(await http.get(`/api/workflows/runs?graph_id=${graphId}`, { as: "stranger" }), 200);
+			const stranger = expectStatus(
+				await http.get(`/api/workflows/runs?graph_id=${graphId}`, { as: "stranger" }),
+				200,
+			);
 			assert.equal(stranger.count, 0, "another person sees none of the owner's runs");
 			expectFlatError(await http.get("/api/workflows/runs?since=soon"), 400, "Invalid since: soon");
 			expectFlatError(await http.get("/api/workflows/runs?limit=0"), 400, "Invalid limit: 0");
 			expectFlatError(await http.get("/api/workflows/runs?status=sleeping"), 400, "Invalid status: sleeping");
 			expectCodedError(await http.get("/api/workflows/runs?view=sideways"), 400, "invalid_view");
-			expectUnauthenticated(await http.get("/api/workflows/runs", { as: "none" }));
+			if (has("direct")) expectUnauthenticated(await http.get("/api/workflows/runs", { as: "none" }));
 		},
 	},
 	{
@@ -357,29 +406,58 @@ export const A_CASES = defineCases([
 		routes: ["A.runs.list"],
 		async run({ http }) {
 			const body = expectStatus(await http.get("/api/workflows/runs?view=chat-sessions&graph_id=contract"), 200);
-			assert.ok(Array.isArray(body.sessions ?? body.chats ?? body.runs), `a list: ${JSON.stringify(body).slice(0, 300)}`);
+			assert.ok(
+				Array.isArray(body.sessions ?? body.chats ?? body.runs),
+				`a list: ${JSON.stringify(body).slice(0, 300)}`,
+			);
 		},
 	},
 	// ── the journal and its events ────────────────────────────────────────────────────────────────────────────────
 	{
 		id: "A.runs.get.access",
 		title: "run-scoped routes answer 404 {error: Run not found} for an unknown run, 403 {error: Forbidden} to another person, 401 without credentials",
-		routes: ["A.runs.get", "A.runs.events", "A.runs.agents", "A.runs.control", "A.runs.driver", "A.runs.amendments", "A.runs.pause", "A.runs.stop"],
+		routes: [
+			"A.runs.get",
+			"A.runs.events",
+			"A.runs.agents",
+			"A.runs.control",
+			"A.runs.driver",
+			"A.runs.amendments",
+			"A.runs.pause",
+			"A.runs.stop",
+		],
 		needs: ["dynamic-source", "stranger"],
-		async run({ http, runTag }) {
+		async run({ http, runTag, has }) {
 			const { runId } = await startRun(http, quickSource(`contract-access-${runTag}`), { n: 2 });
 			await waitForRun(http, runId);
 			const reads = ["", "/events", "/agents", "/control"];
 			const writes = ["/driver", "/amendments", "/pause", "/stop"];
 			for (const tail of reads) {
 				expectFlatError(await http.get(`/api/workflows/runs/wfr-contract-missing${tail}`), 404, "Run not found");
-				expectFlatError(await http.get(`/api/workflows/runs/${runId}${tail}`, { as: "stranger" }), 403, "Forbidden");
-				expectUnauthenticated(await http.get(`/api/workflows/runs/${runId}${tail}`, { as: "none" }), "owner-or-token");
+				expectFlatError(
+					await http.get(`/api/workflows/runs/${runId}${tail}`, { as: "stranger" }),
+					403,
+					"Forbidden",
+				);
+				if (has("direct"))
+					expectUnauthenticated(
+						await http.get(`/api/workflows/runs/${runId}${tail}`, { as: "none" }),
+						"owner-or-token",
+					);
 			}
 			for (const tail of writes) {
-				expectFlatError(await http.post(`/api/workflows/runs/wfr-contract-missing${tail}`, {}), 404, "Run not found");
-				expectFlatError(await http.post(`/api/workflows/runs/${runId}${tail}`, {}, { as: "stranger" }), 403, "Forbidden");
-				expectUnauthenticated(await http.post(`/api/workflows/runs/${runId}${tail}`, {}, { as: "none" }));
+				expectFlatError(
+					await http.post(`/api/workflows/runs/wfr-contract-missing${tail}`, {}),
+					404,
+					"Run not found",
+				);
+				expectFlatError(
+					await http.post(`/api/workflows/runs/${runId}${tail}`, {}, { as: "stranger" }),
+					403,
+					"Forbidden",
+				);
+				if (has("direct"))
+					expectUnauthenticated(await http.post(`/api/workflows/runs/${runId}${tail}`, {}, { as: "none" }));
 			}
 		},
 	},
@@ -478,7 +556,11 @@ export const A_CASES = defineCases([
 			assert.equal(names.at(-1), "run.finished");
 			assert.equal(names.filter((name) => name === "log").length, 3);
 			const seqs = stream.frames.map((frame) => Number(frame.id));
-			assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), "frames arrive in seq order");
+			assert.deepEqual(
+				seqs,
+				[...seqs].sort((a, b) => a - b),
+				"frames arrive in seq order",
+			);
 			assert.equal(new Set(seqs).size, seqs.length, "no frame twice");
 			assert.equal(stream.comments.at(-1), "eof");
 		},
@@ -555,7 +637,10 @@ export const A_CASES = defineCases([
 		async run({ http, runTag }) {
 			const { runId } = await startRun(http, journeySource(`contract-amend-${runTag}`, 4), { ms: 1200 });
 			await waitForLog(http, runId, /beat b1/);
-			const claim = expectStatus(await http.post(`/api/workflows/runs/${runId}/driver`, { clientId: "driver" }), 200);
+			const claim = expectStatus(
+				await http.post(`/api/workflows/runs/${runId}/driver`, { clientId: "driver" }),
+				200,
+			);
 			let control = claim.control;
 			const amend = (body: Record<string, unknown>) => http.post(`/api/workflows/runs/${runId}/amendments`, body);
 			const skip = await amend({
@@ -612,7 +697,11 @@ export const A_CASES = defineCases([
 				400,
 				"kind must be skip, reorder, reparameterize, or directive",
 			);
-			expectFlatError(await amend({ clientId: "driver", amendmentId: "k", kind: "skip" }), 400, "expectedRevision is required");
+			expectFlatError(
+				await amend({ clientId: "driver", amendmentId: "k", kind: "skip" }),
+				400,
+				"expectedRevision is required",
+			);
 			expectFlatError(
 				await amend({ clientId: "driver", amendmentId: "k", kind: "skip", expectedRevision: 0 }),
 				400,
@@ -631,9 +720,17 @@ export const A_CASES = defineCases([
 		needs: ["dynamic-source"],
 		async run({ http, runTag }) {
 			const graphId = `contract-pause-${runTag}`;
-			const { runId } = await startRun(http, journeySource(`contract-pause-${runTag}`, 5), { ms: 1000 }, { graphId });
+			const { runId } = await startRun(
+				http,
+				journeySource(`contract-pause-${runTag}`, 5),
+				{ ms: 1000 },
+				{ graphId },
+			);
 			await waitForLog(http, runId, /beat b1/);
-			const paused = expectStatus(await http.post(`/api/workflows/runs/${runId}/pause`, { reason: "contract pause" }), 202);
+			const paused = expectStatus(
+				await http.post(`/api/workflows/runs/${runId}/pause`, { reason: "contract pause" }),
+				202,
+			);
 			assert.deepEqual(keys(paused), ["run"]);
 			assert.deepEqual(keys(paused.run), RUN_PROJECTION_KEYS);
 			assert.equal(paused.run.status, "pausing");
@@ -705,7 +802,11 @@ export const A_CASES = defineCases([
 			await http.post(`/api/workflows/runs/${runId}/stop`, { reason: "contract stop" });
 			const done = await waitForRun(http, runId, ENDED, 30_000);
 			const after = logs(done.events).slice(logs(done.events).indexOf("Stopped by owner: contract stop") + 1);
-			assert.equal(done.header.status, "stopped", `the run ended ${done.header.status}; beats after the stop: ${after.join(", ")}`);
+			assert.equal(
+				done.header.status,
+				"stopped",
+				`the run ended ${done.header.status}; beats after the stop: ${after.join(", ")}`,
+			);
 		},
 	},
 	{

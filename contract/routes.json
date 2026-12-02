@@ -712,7 +712,7 @@
 			"server": "choreograph",
 			"matcher": "/api/models",
 			"source": "src/orchestrator.ts:1623",
-			"auth": "owner",
+			"auth": "none",
 			"streaming": "none",
 			"response": [
 				"choreograph.chat-models.v1"

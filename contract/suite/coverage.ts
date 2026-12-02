@@ -51,7 +51,8 @@ export function validateCaseReferences(cases: readonly Case[], inventory: Invent
 	for (const testCase of cases) {
 		if (caseIds.has(testCase.id)) problems.push(`duplicate case id ${testCase.id}`);
 		caseIds.add(testCase.id);
-		for (const id of testCase.routes) if (!routeIds.has(id)) problems.push(`${testCase.id} names route ${id}, not in routes.json`);
+		for (const id of testCase.routes)
+			if (!routeIds.has(id)) problems.push(`${testCase.id} names route ${id}, not in routes.json`);
 		for (const id of testCase.workflows ?? []) {
 			if (!workflowIds.has(id)) problems.push(`${testCase.id} names workflow ${id}, not in routes.json`);
 		}
@@ -65,7 +66,11 @@ export function coverageGate(cases: readonly Case[], inventory: Inventory, famil
 	const required = [
 		...inventory.routes
 			.filter((route) => route.class === 1 && inScope(route.family))
-			.map((route) => ({ id: route.id, what: `${route.method} ${route.path} (${route.server})`, family: route.family })),
+			.map((route) => ({
+				id: route.id,
+				what: `${route.method} ${route.path} (${route.server})`,
+				family: route.family,
+			})),
 		...inventory.workflows
 			.filter((workflow) => workflow.class === 1 && inScope(workflow.family))
 			.map((workflow) => ({ id: workflow.id, what: `workflow ${workflow.name}`, family: workflow.family })),

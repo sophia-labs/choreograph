@@ -238,7 +238,9 @@ export function classifySchemas(root: string): SchemaEntry[] {
 		});
 	}
 	if (unclassified.length > 0) {
-		throw new Error(`schema ids no rule classifies (add a rule in contract/inventory/schemas.ts):\n  ${unclassified.join("\n  ")}`);
+		throw new Error(
+			`schema ids no rule classifies (add a rule in contract/inventory/schemas.ts):\n  ${unclassified.join("\n  ")}`,
+		);
 	}
 	return entries;
 }

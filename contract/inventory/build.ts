@@ -28,19 +28,25 @@ function referenceCommit(): string {
 }
 
 function referenceSourceDrift(): string {
-	return execFileSync("git", ["diff", "--stat", REFERENCE_TAG, "--", "src"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+	return execFileSync("git", ["diff", "--stat", REFERENCE_TAG, "--", "src"], {
+		cwd: REPO_ROOT,
+		encoding: "utf8",
+	}).trim();
 }
 
 export function buildRoutesDocument() {
-	const counts = { routes: ROUTES.length, byClass: {} as Record<string, number>, byFamily: {} as Record<string, number> };
+	const counts = {
+		routes: ROUTES.length,
+		byClass: {} as Record<string, number>,
+		byFamily: {} as Record<string, number>,
+	};
 	for (const route of ROUTES) {
 		counts.byClass[route.class] = (counts.byClass[route.class] ?? 0) + 1;
 		counts.byFamily[route.family] = (counts.byFamily[route.family] ?? 0) + 1;
 	}
 	return {
 		schema: "sophia.compute-contract-routes.v1",
-		about:
-			"Every route of the Sophia Compute API (design: plans/2026-11-11-cloud-4/design/compute-on-cloudflare.md §1.1), generated from contract/inventory/routes.ts and checked against the reference's routers by `pnpm contract:inventory`. Class 1 = contract; 2 = proposed deprecation (disposition = Vera's ruling of 2026-12-01); 3 = internal.",
+		about: "Every route of the Sophia Compute API (design: plans/2026-11-11-cloud-4/design/compute-on-cloudflare.md §1.1), generated from contract/inventory/routes.ts and checked against the reference's routers by `pnpm contract:inventory`. Class 1 = contract; 2 = proposed deprecation (disposition = Vera's ruling of 2026-12-01); 3 = internal.",
 		reference: { repo: "sophia-labs/choreograph", tag: REFERENCE_TAG, commit: referenceCommit() },
 		counts,
 		routes: ROUTES,
@@ -55,11 +61,15 @@ export function buildSchemasDocument() {
 	for (const entry of schemas) byClass[entry.class] = (byClass[entry.class] ?? 0) + 1;
 	return {
 		schema: "sophia.compute-contract-schemas.v1",
-		about:
-			"Every distinct quoted choreograph.*.vN / sophia.*.vN id in the reference's src/, classified by contract/inventory/schemas.ts (first matching rule). Class 1 ids are wire-visible contract; a shape change mints a new id (…v2) served beside the old one through a deprecation window (design §6.2).",
+		about: "Every distinct quoted choreograph.*.vN / sophia.*.vN id in the reference's src/, classified by contract/inventory/schemas.ts (first matching rule). Class 1 ids are wire-visible contract; a shape change mints a new id (…v2) served beside the old one through a deprecation window (design §6.2).",
 		reference: { repo: "sophia-labs/choreograph", tag: REFERENCE_TAG, commit: referenceCommit() },
 		counts: { ids: schemas.length, byClass },
-		rules: SCHEMA_RULES.map((rule) => ({ pattern: rule.test.source, class: rule.class, family: rule.family, why: rule.why })),
+		rules: SCHEMA_RULES.map((rule) => ({
+			pattern: rule.test.source,
+			class: rule.class,
+			family: rule.family,
+			why: rule.why,
+		})),
 		schemas,
 	};
 }
@@ -77,9 +87,12 @@ function check(): string[] {
 		const key = `${route.server} ${route.method} ${route.path}`;
 		if (keys.has(key)) problems.push(`duplicate route ${key}`);
 		keys.add(key);
-		const sourced = route.server === "choreograph" || route.server === "choreograph-unix" || route.server === "browser-service";
-		if (sourced && !route.matcher && !route.new) problems.push(`${route.id}: a ${route.server} route needs its matcher`);
-		if (route.new && route.matcher) problems.push(`${route.id}: a route new in the contract has no reference matcher`);
+		const sourced =
+			route.server === "choreograph" || route.server === "choreograph-unix" || route.server === "browser-service";
+		if (sourced && !route.matcher && !route.new)
+			problems.push(`${route.id}: a ${route.server} route needs its matcher`);
+		if (route.new && route.matcher)
+			problems.push(`${route.id}: a route new in the contract has no reference matcher`);
 		if (route.class === 2 && !route.disposition) problems.push(`${route.id}: a class-2 route needs its disposition`);
 	}
 
@@ -93,7 +106,9 @@ function check(): string[] {
 	const inSource = new Set(atoms.map((atom) => `${atom.server} ${atom.matcher}`));
 	for (const route of ROUTES) {
 		if (route.matcher && !inSource.has(`${route.server} ${route.matcher}`)) {
-			problems.push(`${route.id} names ${route.matcher}, which the reference's ${route.server} router does not have`);
+			problems.push(
+				`${route.id} names ${route.matcher}, which the reference's ${route.server} router does not have`,
+			);
 		}
 	}
 	return problems;
@@ -128,12 +143,16 @@ function main() {
 	console.log(
 		`inventory: ${routes.counts.routes} routes (class 1: ${routes.counts.byClass[1] ?? 0}, class 2: ${routes.counts.byClass[2] ?? 0}, class 3: ${routes.counts.byClass[3] ?? 0}), ${WORKFLOWS.length} workflow targets, ${schemas.counts.ids} schema ids (class 1: ${schemas.counts.byClass[1] ?? 0}, class 2: ${schemas.counts.byClass[2] ?? 0}, class 3: ${schemas.counts.byClass[3] ?? 0})`,
 	);
-	console.log(`reference: ${REFERENCE_TAG} = ${routes.reference.commit}; ${readReferenceAtoms(REPO_ROOT).length} router matchers read`);
+	console.log(
+		`reference: ${REFERENCE_TAG} = ${routes.reference.commit}; ${readReferenceAtoms(REPO_ROOT).length} router matchers read`,
+	);
 	if (problems.length > 0) {
 		console.error(`\n${problems.length} problem(s):\n- ${problems.join("\n- ")}`);
 		process.exitCode = 1;
 	} else {
-		console.log(write ? "written: routes.json, schemas.json" : "ok: routes.json and schemas.json match the reference");
+		console.log(
+			write ? "written: routes.json, schemas.json" : "ok: routes.json and schemas.json match the reference",
+		);
 	}
 }
 

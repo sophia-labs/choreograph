@@ -4,7 +4,8 @@
  *   pnpm contract                          every target (the reference runs; the others say why they skip), whole gate
  *   pnpm contract --target reference       one target
  *   pnpm contract --families A,K           only these families' cases, and the gate narrowed to them
- *   pnpm contract --case runs.pause        only cases whose id contains this
+ *   pnpm contract --case runs.pause,K.     only cases whose id contains one of these
+ *   pnpm contract --known other.json       another known.json (the mutants use this)
  *   pnpm contract --gate                   the coverage gate alone (no target is started)
  *   pnpm contract --list                   the cases, with the routes each covers
  *   pnpm contract --report out.json        also write the results as JSON
@@ -14,9 +15,8 @@
  * route without a case.
  */
 
-import { writeFileSync } from "node:fs";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { CONTRACT_DIR, REFERENCE_TAG, REPO_ROOT } from "../inventory/build.js";
 import { type Case, SkipCase } from "./case.js";
 import { ALL_CASES } from "./cases/index.js";
@@ -41,12 +41,19 @@ function argValue(name: string): string | undefined {
 
 const familyOf = (testCase: Case) => testCase.id.slice(0, testCase.id.indexOf("."));
 
-async function runCase(testCase: Case, http: TargetSessionLike["http"], target: string, runTag: string): Promise<void> {
+async function runCase(testCase: Case, session: TargetSessionLike, target: string, runTag: string): Promise<void> {
 	const timeoutMs = testCase.timeoutMs ?? 60_000;
 	let timer: NodeJS.Timeout | undefined;
 	try {
 		await Promise.race([
-			testCase.run({ http, target, runTag, log: (message) => console.log(`        · ${message}`) }),
+			testCase.run({
+				http: session.http,
+				...(session.gardend ? { gardend: session.gardend } : {}),
+				target,
+				runTag,
+				has: (need) => session.provides.has(need),
+				log: (message) => console.log(`        · ${message}`),
+			}),
 			new Promise((_, reject) => {
 				timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
 			}),
@@ -60,7 +67,8 @@ type TargetSessionLike = Extract<Awaited<ReturnType<typeof startTarget>>, { sess
 
 async function main() {
 	const inventory = JSON.parse(readFileSync(join(CONTRACT_DIR, "routes.json"), "utf8")) as Inventory;
-	const known = readKnown(CONTRACT_DIR);
+	const knownArg = argValue("--known");
+	const known = readKnown(knownArg ? dirname(knownArg) : CONTRACT_DIR, knownArg ? basename(knownArg) : undefined);
 	setNormaliseKeys(known.normalise.keys);
 	const familiesArg = argValue("--families");
 	const families = familiesArg ? new Set(familiesArg.split(",").map((family) => family.trim())) : undefined;
@@ -68,19 +76,28 @@ async function main() {
 	const targetArg = argValue("--target") ?? "all";
 	const targets: TargetName[] = targetArg === "all" ? [...TARGET_NAMES] : (targetArg.split(",") as TargetName[]);
 	for (const target of targets) {
-		if (!TARGET_NAMES.includes(target)) throw new Error(`unknown target ${target}; one of ${TARGET_NAMES.join(", ")}`);
+		if (!TARGET_NAMES.includes(target))
+			throw new Error(`unknown target ${target}; one of ${TARGET_NAMES.join(", ")}`);
 	}
 
 	const problems = validateCaseReferences(ALL_CASES, inventory);
 	if (problems.length > 0) throw new Error(`the cases do not match routes.json:\n- ${problems.join("\n- ")}`);
 
+	const caseFilters = caseFilter
+		?.split(",")
+		.map((part) => part.trim())
+		.filter(Boolean);
 	const selected = ALL_CASES.filter(
-		(testCase) => (!families || families.has(familyOf(testCase))) && (!caseFilter || testCase.id.includes(caseFilter)),
+		(testCase) =>
+			(!families || families.has(familyOf(testCase))) &&
+			(!caseFilters || caseFilters.some((part) => testCase.id.includes(part))),
 	);
 
 	if (process.argv.includes("--list")) {
 		for (const testCase of selected) {
-			console.log(`${testCase.id}\n    ${testCase.title}\n    routes: ${testCase.routes.join(", ") || "-"}${testCase.needs?.length ? `\n    needs: ${testCase.needs.join(", ")}` : ""}`);
+			console.log(
+				`${testCase.id}\n    ${testCase.title}\n    routes: ${testCase.routes.join(", ") || "-"}${testCase.needs?.length ? `\n    needs: ${testCase.needs.join(", ")}` : ""}`,
+			);
 		}
 		return;
 	}
@@ -103,7 +120,14 @@ async function main() {
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : String(error);
 				console.log(`  FAILED TO START: ${detail}`);
-				for (const testCase of selected) results.push({ target, case: testCase.id, outcome: "fail", ms: 0, detail: `target did not start: ${detail.split("\n")[0]}` });
+				for (const testCase of selected)
+					results.push({
+						target,
+						case: testCase.id,
+						outcome: "fail",
+						ms: 0,
+						detail: `target did not start: ${detail.split("\n")[0]}`,
+					});
 				targetNotes.push({ target, skipped: `failed to start: ${detail.split("\n")[0]}` });
 				continue;
 			}
@@ -128,7 +152,7 @@ async function main() {
 					let outcome: Outcome = "pass";
 					let detail: string | undefined;
 					try {
-						await runCase(testCase, session.http, target, runTag);
+						await runCase(testCase, session, target, runTag);
 					} catch (error) {
 						if (error instanceof SkipCase) {
 							outcome = "skip";
@@ -167,7 +191,8 @@ async function main() {
 	const gate = coverageGate(ALL_CASES, inventory, families);
 	const count = (outcome: Outcome) => results.filter((result) => result.outcome === outcome).length;
 	console.log("\n── summary");
-	for (const note of targetNotes) console.log(`  ${note.target.padEnd(18)} ${note.skipped ? `skipped: ${note.skipped}` : note.describe}`);
+	for (const note of targetNotes)
+		console.log(`  ${note.target.padEnd(18)} ${note.skipped ? `skipped: ${note.skipped}` : note.describe}`);
 	if (!gateOnly) {
 		console.log(
 			`  cases: ${count("pass")} passed, ${count("fail")} failed, ${count("known")} known, ${count("unexpected-pass")} unexpected passes, ${count("skip")} skipped`,
@@ -178,7 +203,8 @@ async function main() {
 	);
 	if (!gate.ok) {
 		const byFamily = new Map<string, string[]>();
-		for (const entry of gate.uncovered) byFamily.set(entry.family, [...(byFamily.get(entry.family) ?? []), `${entry.id}  ${entry.what}`]);
+		for (const entry of gate.uncovered)
+			byFamily.set(entry.family, [...(byFamily.get(entry.family) ?? []), `${entry.id}  ${entry.what}`]);
 		for (const [family, entries] of [...byFamily].sort()) {
 			console.log(`    ${family}: ${entries.length} without a case`);
 			for (const entry of entries) console.log(`      ${entry}`);

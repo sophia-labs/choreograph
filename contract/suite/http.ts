@@ -6,8 +6,8 @@
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 
-/** Who a request acts as. `none` sends no credentials. */
-export type Principal = "owner" | "stranger" | "none";
+/** Who a request acts as. `none` sends no credentials; `owner-bearer` is the owner with a person's bearer. */
+export type Principal = "owner" | "stranger" | "owner-bearer" | "none";
 
 export interface Reply {
 	readonly method: string;
@@ -95,7 +95,9 @@ export class Http {
 				try {
 					return JSON.parse(text);
 				} catch {
-					throw new Error(`${method} ${path} answered ${response.status} with a body that is not JSON: ${text.slice(0, 400)}`);
+					throw new Error(
+						`${method} ${path} answered ${response.status} with a body that is not JSON: ${text.slice(0, 400)}`,
+					);
 				}
 			},
 		};
@@ -124,7 +126,15 @@ export class Http {
 				signal: controller.signal,
 			});
 			if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) {
-				return { status: response.status, headers: response.headers, items, frames, comments, closedByServer: true, text: await response.text() };
+				return {
+					status: response.status,
+					headers: response.headers,
+					items,
+					frames,
+					comments,
+					closedByServer: true,
+					text: await response.text(),
+				};
 			}
 			const reader = response.body.getReader();
 			const decoder = new TextDecoder();
@@ -141,7 +151,7 @@ export class Http {
 				if (options.until?.(frame, frames)) stop = true;
 			};
 			while (!stop) {
-				let chunk: ReadableStreamReadResult<Uint8Array>;
+				let chunk: Awaited<ReturnType<typeof reader.read>>;
 				try {
 					chunk = await reader.read();
 				} catch (error) {

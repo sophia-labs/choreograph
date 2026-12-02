@@ -307,12 +307,19 @@ const C: RouteEntry[] = [
 		auth: "owner-or-token",
 		response: ["choreograph.agent-session-document.v1", "choreograph.agent-session-collab.v1"],
 	}),
-	sessionRoute("sessions.events", "GET", "/{sessionId}/events", re("^\\/api\\/agent-sessions\\/([^/]+)\\/events$"), 3043, {
-		auth: "owner-or-token",
-		streaming: "sse-or-json",
-		response: ["choreograph.agent-session-event.v1"],
-		notes: "SSE or JSON with X-Next-Since; 410 resume_point_expired past retention (contract §7.1)",
-	}),
+	sessionRoute(
+		"sessions.events",
+		"GET",
+		"/{sessionId}/events",
+		re("^\\/api\\/agent-sessions\\/([^/]+)\\/events$"),
+		3043,
+		{
+			auth: "owner-or-token",
+			streaming: "sse-or-json",
+			response: ["choreograph.agent-session-event.v1"],
+			notes: "SSE or JSON with X-Next-Since; 410 resume_point_expired past retention (contract §7.1)",
+		},
+	),
 	sessionRoute(
 		"sessions.document-ops",
 		"GET",
@@ -329,15 +336,36 @@ const C: RouteEntry[] = [
 		3103,
 		{ needs: ["body"] },
 	),
-	sessionRoute("sessions.driver", "POST", "/{sessionId}/driver", re("^\\/api\\/agent-sessions\\/([^/]+)\\/driver$"), 3126, {
-		response: ["choreograph.agent-session-control.v1"],
-	}),
-	sessionRoute("sessions.steer", "POST", "/{sessionId}/steer", re("^\\/api\\/agent-sessions\\/([^/]+)\\/steer$"), 3159, {
-		needs: ["body"],
-	}),
-	sessionRoute("sessions.cancel", "POST", "/{sessionId}/cancel", re("^\\/api\\/agent-sessions\\/([^/]+)\\/cancel$"), 3160, {
-		response: ["choreograph.agent-session-cancellation.v1"],
-	}),
+	sessionRoute(
+		"sessions.driver",
+		"POST",
+		"/{sessionId}/driver",
+		re("^\\/api\\/agent-sessions\\/([^/]+)\\/driver$"),
+		3126,
+		{
+			response: ["choreograph.agent-session-control.v1"],
+		},
+	),
+	sessionRoute(
+		"sessions.steer",
+		"POST",
+		"/{sessionId}/steer",
+		re("^\\/api\\/agent-sessions\\/([^/]+)\\/steer$"),
+		3159,
+		{
+			needs: ["body"],
+		},
+	),
+	sessionRoute(
+		"sessions.cancel",
+		"POST",
+		"/{sessionId}/cancel",
+		re("^\\/api\\/agent-sessions\\/([^/]+)\\/cancel$"),
+		3160,
+		{
+			response: ["choreograph.agent-session-cancellation.v1"],
+		},
+	),
 	sessionRoute(
 		"sessions.commands.post",
 		"POST",
@@ -433,13 +461,26 @@ const E: RouteEntry[] = [
 	}),
 	sandbox("sandboxes.list", "GET", "/api/sandboxes", "/api/sandboxes", 1834, { needs: [] }),
 	sandbox("sandboxes.get", "GET", "/api/sandboxes/{id}", re("^\\/api\\/sandboxes\\/([^/]+)$"), 1854),
-	sandbox("sandboxes.events", "GET", "/api/sandboxes/{id}/events", re("^\\/api\\/sandboxes\\/([^/]+)\\/events$"), 1872, {
-		streaming: "sse",
-	}),
+	sandbox(
+		"sandboxes.events",
+		"GET",
+		"/api/sandboxes/{id}/events",
+		re("^\\/api\\/sandboxes\\/([^/]+)\\/events$"),
+		1872,
+		{
+			streaming: "sse",
+		},
+	),
 	sandbox("sandboxes.kill", "POST", "/api/sandboxes/{id}/kill", re("^\\/api\\/sandboxes\\/([^/]+)\\/kill$"), 1899),
 	sandbox("sandboxes.input", "POST", "/api/sandboxes/{id}/input", re("^\\/api\\/sandboxes\\/([^/]+)\\/input$"), 1932),
 	sandbox("sandboxes.close", "POST", "/api/sandboxes/{id}/close", re("^\\/api\\/sandboxes\\/([^/]+)\\/close$"), 1974),
-	sandbox("sandboxes.execute", "POST", "/api/sandboxes/{id}/execute", re("^\\/api\\/sandboxes\\/([^/]+)\\/execute$"), 2009),
+	sandbox(
+		"sandboxes.execute",
+		"POST",
+		"/api/sandboxes/{id}/execute",
+		re("^\\/api\\/sandboxes\\/([^/]+)\\/execute$"),
+		2009,
+	),
 	sandbox(
 		"sandboxes.interrupt",
 		"POST",
@@ -481,7 +522,7 @@ const F: RouteEntry[] = [
 		server: "choreograph",
 		matcher: "/api/models",
 		source: `${O}:1623`,
-		auth: "owner",
+		auth: "none",
 		streaming: "none",
 		response: ["choreograph.chat-models.v1"],
 		notes: "?view=chat is choreograph.chat-models.v1 (src/chat-model-routes.ts:33); without it the OpenRouter catalogue rows",
@@ -568,10 +609,23 @@ const G: RouteEntry[] = [
 	legacy("sessions.get", "GET", "/api/sessions/{id}", LEGACY_ONE, 2131),
 	legacy("sessions.update", "PATCH", "/api/sessions/{id}", LEGACY_ONE, 2148),
 	legacy("sessions.delete", "DELETE", "/api/sessions/{id}", LEGACY_ONE, 2172),
-	legacy("sessions.messages", "GET", "/api/sessions/{id}/messages", re("^\\/api\\/sessions\\/([^/]+)\\/messages$"), 2191),
-	legacy("sessions.message", "POST", "/api/sessions/{id}/message", re("^\\/api\\/sessions\\/([^/]+)\\/message$"), 2221, {
-		notes: "removed legacy chat execution path: answers 410",
-	}),
+	legacy(
+		"sessions.messages",
+		"GET",
+		"/api/sessions/{id}/messages",
+		re("^\\/api\\/sessions\\/([^/]+)\\/messages$"),
+		2191,
+	),
+	legacy(
+		"sessions.message",
+		"POST",
+		"/api/sessions/{id}/message",
+		re("^\\/api\\/sessions\\/([^/]+)\\/message$"),
+		2221,
+		{
+			notes: "removed legacy chat execution path: answers 410",
+		},
+	),
 	legacy("sessions.abort", "POST", "/api/sessions/{id}/abort", re("^\\/api\\/sessions\\/([^/]+)\\/abort$"), 2309),
 ];
 
@@ -623,9 +677,21 @@ const I: RouteEntry[] = [
 	evolution("agent.activations", "GET", "/api/agents/{agentId}/activations", AGENT_VIEW, 1223),
 	evolution("agent.evolutions", "GET", "/api/agents/{agentId}/evolutions", AGENT_VIEW, 1223),
 	evolution("candidate.get", "GET", "/api/candidates/{candidateId}", CANDIDATE, 1253),
-	evolution("candidate.promotion-decisions", "POST", "/api/candidates/{candidateId}/promotion-decisions", CANDIDATE, 1253),
+	evolution(
+		"candidate.promotion-decisions",
+		"POST",
+		"/api/candidates/{candidateId}/promotion-decisions",
+		CANDIDATE,
+		1253,
+	),
 	evolution("candidate.canary", "POST", "/api/candidates/{candidateId}/canary", CANDIDATE, 1253),
-	evolution("patch.content", "GET", "/api/patches/{patchSetId}/content", re("^\\/api\\/patches\\/([^/]+)\\/content$"), 1333),
+	evolution(
+		"patch.content",
+		"GET",
+		"/api/patches/{patchSetId}/content",
+		re("^\\/api\\/patches\\/([^/]+)\\/content$"),
+		1333,
+	),
 	evolution("agent.activate", "POST", "/api/agents/{agentId}/activations", AGENT_ACT, 1360),
 	evolution("agent.rollback", "POST", "/api/agents/{agentId}/rollbacks", AGENT_ACT, 1360),
 ];
@@ -655,7 +721,15 @@ const unix = (
 const EFFECT = re("^\\/internal\\/effects\\/(effect%3A|effect:)([a-f0-9]{64})(?:\\/(complete))?$");
 const JOB_STAGE = re("^\\/internal\\/jobs\\/([^/]+)\\/stages\\/([^/]+)(?:\\/(retry|cancel))?$");
 const J: RouteEntry[] = [
-	unix("J.effects.claim", "J", "POST", "/internal/effects/claim", "/internal/effects/claim", 172, "Phanes's; class 1 if external effect workers return"),
+	unix(
+		"J.effects.claim",
+		"J",
+		"POST",
+		"/internal/effects/claim",
+		"/internal/effects/claim",
+		172,
+		"Phanes's; class 1 if external effect workers return",
+	),
 	unix("J.effects.get", "J", "GET", "/internal/effects/{effectId}", EFFECT, 179),
 	unix("J.effects.complete", "J", "POST", "/internal/effects/{effectId}/complete", EFFECT, 179),
 ];
@@ -707,7 +781,9 @@ const ride = (id: string, method: RouteEntry["method"], path: string, line: numb
 		...extra,
 	}) satisfies RouteEntry;
 const L: RouteEntry[] = [
-	ride("sessions.create", "POST", "/sessions", 83, { notes: "profile chat (default) or agent; the agent profile needs a body" }),
+	ride("sessions.create", "POST", "/sessions", 83, {
+		notes: "profile chat (default) or agent; the agent profile needs a body",
+	}),
 	ride("sessions.list", "GET", "/sessions", 84),
 	ride("sessions.inspect", "GET", "/sessions/{id}", 85),
 	ride("sessions.rename", "PATCH", "/sessions/{id}", 86),
@@ -788,7 +864,14 @@ const M: RouteEntry[] = [
 ];
 
 // ── N. Internal (class 3) ───────────────────────────────────────────────────────────────────────────────────────
-const browser = (id: string, method: RouteEntry["method"], path: string, matcher: string, line: number, notes?: string) =>
+const browser = (
+	id: string,
+	method: RouteEntry["method"],
+	path: string,
+	matcher: string,
+	line: number,
+	notes?: string,
+) =>
 	({
 		id: `N.browser.${id}`,
 		method,
@@ -815,7 +898,14 @@ const N: RouteEntry[] = [
 		auth: "owner",
 		streaming: "websocket",
 	},
-	unix("N.phanes.trigger", "N", "POST", "/internal/domain-agents/phanes/trigger", "/internal/domain-agents/phanes/trigger", 153),
+	unix(
+		"N.phanes.trigger",
+		"N",
+		"POST",
+		"/internal/domain-agents/phanes/trigger",
+		"/internal/domain-agents/phanes/trigger",
+		153,
+	),
 	unix("N.phanes.retire", "N", "POST", "/internal/privacy/phanes/retire", "/internal/privacy/phanes/retire", 159),
 	unix("N.jobs.submit", "N", "POST", "/internal/jobs", "/internal/jobs", 211),
 	unix("N.jobs.stage", "N", "GET", "/internal/jobs/{jobId}/stages/{stage}", JOB_STAGE, 216),
@@ -835,7 +925,21 @@ const N: RouteEntry[] = [
 	),
 ];
 
-export const ROUTES: readonly RouteEntry[] = [...A, ...C, ...D, ...E, ...F, ...G, ...H, ...I, ...J, ...K, ...L, ...M, ...N];
+export const ROUTES: readonly RouteEntry[] = [
+	...A,
+	...C,
+	...D,
+	...E,
+	...F,
+	...G,
+	...H,
+	...I,
+	...J,
+	...K,
+	...L,
+	...M,
+	...N,
+];
 
 // ── B. Built-in workflows: invocation targets, not routes ─────────────────────────────────────────────────────────
 export interface WorkflowEntry {

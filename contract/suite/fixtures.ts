@@ -119,7 +119,8 @@ export async function waitForRun(
 		} else {
 			last = `${reply.status} ${reply.text.slice(0, 200)}`;
 		}
-		if (Date.now() > deadline) throw new Error(`run ${runId} never reached ${[...statuses].join("|")}; last: ${last}`);
+		if (Date.now() > deadline)
+			throw new Error(`run ${runId} never reached ${[...statuses].join("|")}; last: ${last}`);
 		await new Promise((resolve) => setTimeout(resolve, 150));
 	}
 }
@@ -140,8 +141,16 @@ export const logs = (events: readonly any[]) =>
 
 /** Assert the status and a JSON body, with the body in the message when it differs. */
 export function expectStatus(reply: Reply, status: number): any {
-	assert.equal(reply.status, status, `${reply.method} ${reply.path}: expected ${status}, got ${reply.status}: ${reply.text.slice(0, 600)}`);
-	assert.match(reply.headers.get("content-type") ?? "", /^application\/json/, `${reply.method} ${reply.path}: content-type`);
+	assert.equal(
+		reply.status,
+		status,
+		`${reply.method} ${reply.path}: expected ${status}, got ${reply.status}: ${reply.text.slice(0, 600)}`,
+	);
+	assert.match(
+		reply.headers.get("content-type") ?? "",
+		/^application\/json/,
+		`${reply.method} ${reply.path}: content-type`,
+	);
 	return reply.json();
 }
 
@@ -156,7 +165,11 @@ export function expectFlatError(reply: Reply, status: number, message?: string |
 /** `{error: {code, message, details?}}` — the coded error. */
 export function expectCodedError(reply: Reply, status: number, code: string): any {
 	const body = expectStatus(reply, status);
-	assert.equal(typeof body.error, "object", `${reply.method} ${reply.path}: a coded {error: {code, message}}: ${reply.text}`);
+	assert.equal(
+		typeof body.error,
+		"object",
+		`${reply.method} ${reply.path}: a coded {error: {code, message}}: ${reply.text}`,
+	);
 	assert.equal(body.error.code, code, `${reply.method} ${reply.path}: error code: ${reply.text}`);
 	assert.equal(typeof body.error.message, "string");
 	return body.error;
@@ -168,7 +181,11 @@ export function expectCodedError(reply: Reply, status: number, code: string): an
  */
 export function expectUnauthenticated(reply: Reply, auth: "owner" | "owner-or-token" = "owner"): void {
 	if (auth === "owner") {
-		expectFlatError(reply, 401, "Sandbox access requires Authorization: Bearer <token> or internal-service auth headers");
+		expectFlatError(
+			reply,
+			401,
+			"Sandbox access requires Authorization: Bearer <token> or internal-service auth headers",
+		);
 		assert.equal(reply.headers.get("www-authenticate"), 'Bearer realm="choreograph"');
 	} else {
 		expectFlatError(reply, 401, "Authorization required (Authorization: Bearer header or ?token= query param)");

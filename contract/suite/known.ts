@@ -24,18 +24,21 @@ export interface KnownFile {
 	readonly differences: readonly KnownDifference[];
 }
 
-export function readKnown(contractDir: string): KnownFile {
-	const known = JSON.parse(readFileSync(join(contractDir, "known.json"), "utf8")) as KnownFile;
+export function readKnown(contractDir: string, file = "known.json"): KnownFile {
+	const known = JSON.parse(readFileSync(join(contractDir, file), "utf8")) as KnownFile;
 	for (const difference of known.differences) {
 		for (const field of ["target", "case", "status", "date", "reason"] as const) {
-			if (!difference[field]) throw new Error(`known.json: a difference lacks '${field}': ${JSON.stringify(difference)}`);
+			if (!difference[field])
+				throw new Error(`known.json: a difference lacks '${field}': ${JSON.stringify(difference)}`);
 		}
 	}
 	return known;
 }
 
 export function openDifference(known: KnownFile, target: string, caseId: string): KnownDifference | undefined {
-	return known.differences.find((entry) => entry.status === "open" && entry.target === target && entry.case === caseId);
+	return known.differences.find(
+		(entry) => entry.status === "open" && entry.target === target && entry.case === caseId,
+	);
 }
 
 let normaliseKeys: ReadonlySet<string> = new Set();

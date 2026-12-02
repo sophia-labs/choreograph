@@ -96,8 +96,14 @@ export const INVENTORY_CASES = defineCases([
 				const wider = new Set(BRANCH_WIDER_THAN_ROUTES.get(path) ?? []);
 				for (const method of METHODS) {
 					if (methods.has(method) || wider.has(method)) continue;
-					const reply = await http.call(method, path, { as: "none", ...(method === "GET" ? {} : { rawBody: "{}" }) });
-					if (!isNotServed(reply)) extra.push(`${method} ${path} answered ${reply.status} ${reply.text.slice(0, 120).replace(/\s+/g, " ")}`);
+					const reply = await http.call(method, path, {
+						as: "none",
+						...(method === "GET" ? {} : { rawBody: "{}" }),
+					});
+					if (!isNotServed(reply))
+						extra.push(
+							`${method} ${path} answered ${reply.status} ${reply.text.slice(0, 120).replace(/\s+/g, " ")}`,
+						);
 				}
 			}
 			assert.deepEqual(extra, [], `methods the target serves that routes.json does not list:\n${extra.join("\n")}`);

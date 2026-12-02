@@ -14,6 +14,9 @@ import type { Http } from "./http.js";
  * - `body`: agent bodies run (the reference: local-native pi bodies with its scripted `mock:*` models).
  * - `bwrap`: an isolated (bubblewrap) body, which notebooks and kernels require.
  * - `graph`: a real gardend graph behind the target (`MNEMOSYNE_MCP_URL`).
+ * - `gardend`: a real gardend in front of the target (its own routes, family M).
+ * - `cognito-bearer`: the suite holds a person's bearer the target verifies (principal `owner-bearer`).
+ * - `byok-store` / `no-byok-store`: the host has (or has no) provider-credential store configured.
  * - `stripe`, `evolution`, `s3-evidence`, `provider`: the named external or env-gated surface.
  */
 export type Need =
@@ -23,6 +26,10 @@ export type Need =
 	| "body"
 	| "bwrap"
 	| "graph"
+	| "gardend"
+	| "cognito-bearer"
+	| "byok-store"
+	| "no-byok-store"
 	| "stripe"
 	| "evolution"
 	| "s3-evidence"
@@ -30,7 +37,14 @@ export type Need =
 
 export interface CaseContext {
 	readonly http: Http;
+	/** gardend's own routes, on a target that has one (cases that need `gardend`). */
+	readonly gardend?: Http;
 	readonly target: string;
+	/**
+	 * Whether the target provides a need. A case uses it only for a sub-check whose meaning depends on the target's
+	 * shape: Compute's own 401s exist only on a `direct` target (a proxy answers with its own authentication first).
+	 */
+	has(need: Need): boolean;
 	/** A token unique to this suite run, for ids that must not collide across runs on a long-lived target. */
 	readonly runTag: string;
 	log(message: string): void;

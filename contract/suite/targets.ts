@@ -22,7 +22,10 @@ export const TARGET_NAMES = ["reference", "reference-gardend", "workers-local", 
 export type TargetName = (typeof TARGET_NAMES)[number];
 
 export interface TargetSession {
+	/** Compute's own `/api` (on reference-gardend, through gardend's `/services/choreograph`). */
 	readonly http: Http;
+	/** gardend itself, where the target has one (its own routes, family M). */
+	readonly gardend?: Http;
 	readonly provides: ReadonlySet<Need>;
 	/** What ran, for the report (a commit, a version, a URL). */
 	readonly describe: string;
@@ -141,10 +144,10 @@ async function startReference(options: TargetOptions): Promise<TargetSession> {
 		await sleep(250);
 	}
 	const auth = (principal: Principal): Record<string, string> =>
-		principal === "none" ? {} : { "x-internal-service": secret, "x-user-id": principal };
+		principal === "owner" || principal === "stranger" ? { "x-internal-service": secret, "x-user-id": principal } : {};
 	return {
 		http: new Http(base, auth),
-		provides: new Set<Need>(["direct", "stranger", "dynamic-source", "body"]),
+		provides: new Set<Need>(["direct", "stranger", "dynamic-source", "body", "no-byok-store"]),
 		describe: `${describeReference(options.repoRoot, options.referenceTag)}, local-native, pid ${child.pid}`,
 		logTail,
 		async stop() {
@@ -179,7 +182,9 @@ function remoteTarget(name: "workers-local" | "cloudflare", _options: TargetOpti
 			skip: `sophia-compute does not exist yet (lane C3 builds it; ${name === "workers-local" ? "C14 ships it locally" : "C3 binds it to the door"}); set ${env} to run against one`,
 		};
 	}
-	const token = (name === "workers-local" ? process.env.COMPUTE_WORKERS_LOCAL_TOKEN : process.env.COMPUTE_CLOUDFLARE_BEARER)?.trim();
+	const token = (
+		name === "workers-local" ? process.env.COMPUTE_WORKERS_LOCAL_TOKEN : process.env.COMPUTE_CLOUDFLARE_BEARER
+	)?.trim();
 	const auth = (principal: Principal): Record<string, string> =>
 		principal === "owner" && token ? { authorization: `Bearer ${token}` } : {};
 	const http =
