@@ -278,10 +278,22 @@ export function builtInModeFenceForSession(
 			? [workspaceReaderFence(graphId), workspaceReaderFenceV1(graphId)]
 			: pinned.iri === WORKSPACE_WRITER_MODE_IRI
 				? [workspaceWriterFence(graphId)]
-				: undefined;
+				: OTHER_BUILT_IN_MODES.get(pinned.iri)?.(graphId);
 	if (!candidates) return undefined;
 	const fence = candidates.find((candidate) => candidate.digest === pinned.digest);
 	return fence ? { fence } : { mismatch: true };
+}
+
+/**
+ * Other headed built-ins that ride this chat's session machinery (Nidra, `nidra-chat.ts`) register their mode here, so a
+ * session bound to one is re-derived from code when it wakes, exactly as the Reader and the Writer are.
+ */
+const OTHER_BUILT_IN_MODES = new Map<string, (graphId: string) => AgentModeFenceV1[]>();
+
+export function registerBuiltInModeFence(iri: string, fences: (graphId: string) => AgentModeFenceV1[]): void {
+	if (iri === WORKSPACE_READER_MODE_IRI || iri === WORKSPACE_WRITER_MODE_IRI)
+		throw new Error(`${iri} is the workspace chat's own mode`);
+	OTHER_BUILT_IN_MODES.set(iri, fences);
 }
 
 export interface WorkspaceChatInferenceV1 {

@@ -126,8 +126,17 @@ function bindObserver(
 	if (observer === undefined) return arguments_;
 	const bound = { ...arguments_ };
 	for (const key of OBSERVER_SELECTORS) delete bound[key];
+	// Nidra's engine tools (lent by the `nidra` service through gardend) name who asks or certifies: the being, as the
+	// host knows it, never an id the body chose (`nidra-chat.ts`).
+	if (HOST_BOUND_AGENT_TOOL_PREFIXES.some((prefix) => tool.startsWith(prefix))) {
+		delete bound.agentId;
+		bound.agent_id = observer;
+	}
 	return HOST_BOUND_OBSERVER_TOOLS.has(tool) ? { ...bound, observer_agent_id: observer } : bound;
 }
+
+/** Lent tools whose `agent_id` argument is the bound being's id, filled by the host. */
+export const HOST_BOUND_AGENT_TOOL_PREFIXES: readonly string[] = Object.freeze(["nidra_"]);
 
 /**
  * Wrap a HostedMnemosyneProxy as the "mnemosyne" CapabilityBackend.

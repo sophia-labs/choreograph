@@ -894,7 +894,10 @@ describe("the registry states this host's defaults, limits and markup", () => {
 			markupPercent: 20,
 			markupBps: 2000,
 		});
-		for (const other of listWorkflows().filter((workflow) => workflow.name !== WORKSPACE_CHAT_WORKFLOW_NAME)) {
+		// Nidra states its own being and routing (`nidra-chat.test.ts`); no other workflow has a host block.
+		for (const other of listWorkflows().filter(
+			(workflow) => workflow.name !== WORKSPACE_CHAT_WORKFLOW_NAME && workflow.name !== "nidra-chat-v1",
+		)) {
 			assert.equal((other as { host?: unknown }).host, undefined, `${other.name} has no host block`);
 		}
 	});

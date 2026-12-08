@@ -21,6 +21,7 @@ import {
 } from "../chat-catalogue.js";
 import { routeRequest } from "../orchestrator.js";
 import type { WriteMode } from "../persistence/libsql-store.js";
+import { NIDRA_CHAT_WORKFLOW_NAME } from "../workflow/nidra-chat.js";
 import { type ChatBackfillCandidate, WorkflowRuntimeStore } from "../workflow/runtime-store.js";
 import { DOMAIN_AGENT_ACTIVITY_LOOP_NAME } from "../workflow/script-domain-agent-activity-loop.js";
 import { agentSessionCommandActivationId } from "../workflow/session-transcript.js";
@@ -455,10 +456,10 @@ describe("what counts as a chat's activity", () => {
 });
 
 describe("which Sessions are chats", () => {
-	it("names the two built-in workflows a person chats through, and no other headed workflow is a chat", async () => {
+	it("names the three built-in workflows a person chats through, and no other headed workflow is a chat", async () => {
 		assert.deepEqual(
 			[...CHAT_WORKFLOW_NAMES].sort(),
-			[DOMAIN_AGENT_ACTIVITY_LOOP_NAME, WORKSPACE_CHAT_WORKFLOW_NAME].sort(),
+			[DOMAIN_AGENT_ACTIVITY_LOOP_NAME, WORKSPACE_CHAT_WORKFLOW_NAME, NIDRA_CHAT_WORKFLOW_NAME].sort(),
 			"the catalogue's names are the workflows' own",
 		);
 		await withRuntime(async (runtime) => {

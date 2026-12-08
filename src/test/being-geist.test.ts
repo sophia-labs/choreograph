@@ -24,6 +24,7 @@ import { mintAgentUri, mintStandaloneAgentId } from "../agent-subject/agent-onto
 import { applyHostCapabilityGrantPolicy } from "../capabilities/grant-gate.js";
 import {
 	type CapabilityBackend,
+	HOST_BOUND_AGENT_TOOL_PREFIXES,
 	HOST_BOUND_OBSERVER_TOOLS,
 	HostedMnemosyneProxy,
 	wrapMnemosyneProxy,
@@ -90,6 +91,7 @@ const CELL_TOOLS = [
 	{ name: "music", scopes: ["memory.read"] },
 	{ name: "remember", scopes: ["memory.write"] },
 	{ name: "sing", scopes: ["memory.write"] },
+	{ name: "nidra_ask", scopes: ["graphs.read"] },
 ];
 
 function cellProxy(cell: GardenDocumentCell, observerAgentId?: string): HostedMnemosyneProxy {
@@ -190,6 +192,28 @@ describe("a graph plan's being and its Geist", () => {
 		} finally {
 			await backend.close();
 		}
+	});
+
+	it("Nidra's engine tools name the bound being as agent_id, whatever the caller sent", async () => {
+		const being = mintStandaloneAgentId({ name: "nidra:user:owner/nidra" });
+		const proxy = cellProxy(cell, being);
+		try {
+			cell.calls.length = 0;
+			await proxy.callTool("nidra_ask", {
+				question: "How many genres?",
+				agent_id: OTHER_BEING,
+				agentId: OTHER_BEING,
+			});
+			await proxy.callTool("read_document", { document_id: "d1", agent_id: OTHER_BEING });
+			const [ask, read] = cell.calls;
+			assert.equal(ask.args.agent_id, being);
+			assert.ok(!("agentId" in ask.args));
+			assert.ok(!("observer_agent_id" in ask.args), "an engine tool is not a Geist tool");
+			assert.equal(read.args.agent_id, OTHER_BEING, "other tools are not touched");
+		} finally {
+			await proxy.close();
+		}
+		assert.deepEqual([...HOST_BOUND_AGENT_TOOL_PREFIXES], ["nidra_"]);
 	});
 
 	it("a caller cannot override the observer, in either spelling, on any tool", async () => {
