@@ -77,11 +77,15 @@ async function replay(built: NormalizedServiceScenario, face: (body: string) => 
 		if (invocation.capability === "http") return face(built.scenario.payload.content);
 		switch (invocation.tool) {
 			case "read_document":
-				return mcpResult({ block_ids: ["blk-1", "blk-2"] });
+				return mcpResult({ blockIds: ["blk-1", "blk-2"] });
 			case "sparql_query":
-				return mcpResult({ resultType: "bindings", rows: [{ s: "urn:doc" }] });
+				return mcpResult({
+					resultType: "solutions",
+					head: { vars: ["s"] },
+					results: { bindings: [{ s: { type: "uri", value: "urn:doc" } }] },
+				});
 			default:
-				return mcpResult({ success: true, block_ids: ["blk-1", "blk-2"] });
+				return mcpResult({ success: true, blockIds: ["blk-1", "blk-2"] });
 		}
 	};
 	return (await execute(

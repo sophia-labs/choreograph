@@ -10,7 +10,7 @@ import {
 	GraphPlanError,
 	type GraphPlanV1,
 	graphPlanDigest,
-	parseTerm,
+	planTerm,
 	stepOutputSchema,
 	type Triple,
 	triplesFromSparqlResult,
@@ -78,13 +78,25 @@ describe("graph-plan-v1 compiler", () => {
 		);
 	});
 
-	it("parses N-Triples terms as gardend prints them", () => {
-		assert.deepEqual(parseTerm('"a \\"quoted\\" line\\n"'), { kind: "literal", value: 'a "quoted" line\n' });
-		assert.deepEqual(parseTerm('"3"^^<http://www.w3.org/2001/XMLSchema#integer>'), {
+	it("reads typed SPARQL terms: language, datatype, blank nodes", () => {
+		assert.deepEqual(planTerm({ type: "literal", value: 'a "quoted" line\n' }), {
 			kind: "literal",
-			value: "3",
-			datatype: "http://www.w3.org/2001/XMLSchema#integer",
+			value: 'a "quoted" line\n',
 		});
+		assert.deepEqual(
+			planTerm({ type: "literal", value: "3", datatype: "http://www.w3.org/2001/XMLSchema#integer" }),
+			{
+				kind: "literal",
+				value: "3",
+				datatype: "http://www.w3.org/2001/XMLSchema#integer",
+			},
+		);
+		assert.deepEqual(planTerm({ type: "literal", value: "hola", "xml:lang": "es" }), {
+			kind: "literal",
+			value: "hola",
+			lang: "es",
+		});
+		assert.deepEqual(planTerm({ type: "bnode", value: "b0" }), { kind: "blank", value: "b0" });
 	});
 
 	it("writes a run's testimony into the run's own named graph", () => {

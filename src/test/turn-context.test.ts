@@ -143,7 +143,7 @@ function activeBody(spawner: SandboxSpawner, sandboxId: string, sessionId: strin
 		async callTool(_tool: string, args: Record<string, unknown>) {
 			const documentId = String(args.document_id ?? args.documentId);
 			return documentId === "q3-plan"
-				? { content: [{ type: "text", text: JSON.stringify({ document_id: documentId }) }] }
+				? { content: [{ type: "text", text: JSON.stringify({ documentId }) }] }
 				: { isError: true, content: [{ type: "text", text: `document not found: ${documentId}` }] };
 		},
 		async listTools() {

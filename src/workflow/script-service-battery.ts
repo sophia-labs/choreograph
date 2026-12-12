@@ -106,7 +106,6 @@ const structured = (value) => (value && value.structuredContent !== undefined ? 
 const blockIdsOf = (value) => {
 	const payload = structured(value)
 	if (!payload || typeof payload !== "object") return null
-	if (Array.isArray(payload.block_ids)) return payload.block_ids
 	if (Array.isArray(payload.blockIds)) return payload.blockIds
 	return null
 }

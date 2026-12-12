@@ -173,7 +173,7 @@ INSERT DATA { GRAPH <urn:elsewhere> {
 			(error: unknown) => error instanceof AgentModeError && error.code === "mode_unavailable",
 		);
 		assert.throws(
-			() => parseAgentModeCatalog(AGENT_ID, { resultType: "boolean", rows: [], boolean: true }),
+			() => parseAgentModeCatalog(AGENT_ID, { resultType: "boolean", head: {}, boolean: true }),
 			(error: unknown) => error instanceof AgentModeError && error.code === "mode_unavailable",
 		);
 	});

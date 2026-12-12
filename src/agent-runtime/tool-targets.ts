@@ -279,7 +279,7 @@ const FROM_ARGS: Readonly<Record<string, (args: Record<string, unknown>) => Tool
 
 function documentFromResult(change: ToolChangeKind, withTitle: boolean) {
 	return (result: Record<string, unknown>): ToolTargetV1[] => {
-		const id = first(result, [...DOC, "id"]);
+		const id = first(result, ["documentId", "id"]);
 		if (!id) return [];
 		const revisionAfter = revisionOf(result, ["revision"]);
 		const title = withTitle ? titleOf(result) : undefined;
@@ -301,7 +301,7 @@ const FROM_RESULT: Readonly<Record<string, (result: Record<string, unknown>) => 
 	write_document: documentFromResult("edited", false),
 	delete_document: documentFromResult("deleted", true),
 	create_folder: (result) => {
-		const id = first(result, [...FOLDER, "id"]);
+		const id = first(result, ["folderId", "id"]);
 		if (!id) return [];
 		const title = titleOf(result);
 		return [{ kind: "folder", id, change: "created", ...(title ? { title } : {}) }];
@@ -390,8 +390,8 @@ function reportedId(value: unknown): string | undefined {
 }
 
 /**
- * What the cell says it deleted: the `deleted` array of its answer (garden: `{type: "wires", deleted: [{wire_id,
- * wireId, value}]}`, `{type: "documents", deleted: [{document_id, documentId, value}]}`), where the cell resolved the
+ * What the cell says it deleted: the `deleted` array of its answer (garden: `{type: "wires", deleted: [{wireId,
+ * value}]}`, `{type: "documents", deleted: [{documentId, value}]}`), where the cell resolved the
  * identities itself (a wire selected by `documentId`) and the arguments cannot name them. Undefined when the answer
  * carries no such list.
  */
@@ -408,7 +408,7 @@ function deletedByResult(tool: string, args: unknown, result: Record<string, unk
 				? "document"
 				: undefined;
 	if (!kind) return undefined;
-	const keys = kind === "wire" ? ["wire_id", "wireId", "id"] : ["document_id", "documentId", "id"];
+	const keys = kind === "wire" ? ["wireId", "id"] : ["documentId", "id"];
 	const found: ToolTargetV1[] = [];
 	for (const item of list) {
 		const entry = record(item);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sparqlSolutions, termValue } from "../sparql-results.js";
 import type { WorkflowMeta } from "./harness.js";
 import { userRdfGraphIri } from "./vocab.js";
 
@@ -1911,7 +1912,7 @@ async function writeGardenBlock(
 
 function firstBlockId(value: unknown): string | undefined {
 	const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-	const candidates = [record.blockIds, record.block_ids];
+	const candidates = [record.blockIds];
 	for (const candidate of candidates) {
 		if (Array.isArray(candidate)) {
 			const id = candidate.find((entry): entry is string => typeof entry === "string" && entry.length > 0);
@@ -3062,9 +3063,7 @@ function pageTurnDecisionDetailFromRows(
 }
 
 function sparqlRows(result: unknown): Record<string, unknown>[] {
-	return arrayValue(asRecord(result)?.rows)
-		.map(asRecord)
-		.filter((row): row is Record<string, unknown> => row !== undefined);
+	return (sparqlSolutions(result)?.bindings ?? []) as Record<string, unknown>[];
 }
 
 function normalizeDecisionLimit(value: number | undefined): number {
@@ -3073,13 +3072,8 @@ function normalizeDecisionLimit(value: number | undefined): number {
 	return Math.min(limit, 100);
 }
 
-function termLexical(value: unknown): string | undefined {
-	if (typeof value !== "string" || value.length === 0) return undefined;
-	if (value.startsWith("<") && value.endsWith(">")) return value.slice(1, -1);
-	const literal = value.match(/^"((?:\\.|[^"\\])*)"(?:\^\^<[^>]+>|@[A-Za-z0-9-]+)?$/);
-	if (literal) return unescapeSparqlLiteral(literal[1] ?? "");
-	return value;
-}
+/** The lexical value of a typed SPARQL result term (see `sparql-results.ts`). */
+const termLexical = termValue;
 
 function normalizeIri(value: string): string {
 	const trimmed = value.trim();
@@ -3102,15 +3096,6 @@ function integerTerm(value: unknown): number | undefined {
 	const lexical = termLexical(value);
 	if (!lexical || !/^-?\d+$/.test(lexical)) return undefined;
 	return Number(lexical);
-}
-
-function unescapeSparqlLiteral(value: string): string {
-	return value
-		.replace(/\\n/g, "\n")
-		.replace(/\\r/g, "\r")
-		.replace(/\\t/g, "\t")
-		.replace(/\\"/g, '"')
-		.replace(/\\\\/g, "\\");
 }
 
 function currentNextActions(packet: Record<string, unknown>): GardenWorkflowPacketAction[] {

@@ -15,6 +15,7 @@ import {
 	emitCaptureSoft,
 	type SiteLifecyclePayload,
 } from "../observatory-capture.js";
+import { sparqlSolutions, termIri, termLiteral } from "../sparql-results.js";
 import {
 	type AgentToolGrantV1,
 	assertGrantActive,
@@ -799,11 +800,7 @@ function parseApproval(
 }
 
 function sparqlRows(value: unknown): Record<string, unknown>[] {
-	const unwrapped = unwrapStructured(value);
-	if (isRecord(unwrapped) && Array.isArray(unwrapped.rows)) {
-		return unwrapped.rows.filter(isRecord);
-	}
-	return [];
+	return (sparqlSolutions(value)?.bindings ?? []) as Record<string, unknown>[];
 }
 
 function unwrapStructured(value: unknown): unknown {
@@ -825,24 +822,15 @@ function unwrapStructured(value: unknown): unknown {
 }
 
 function iriTerm(value: unknown, label: string): string {
-	if (isRecord(value) && value.type === "iri" && text(value.value)) return value.value as string;
-	const lexical = text(value);
-	if (lexical?.startsWith("<") && lexical.endsWith(">")) return lexical.slice(1, -1);
-	if (lexical && /^(?:https?|urn):/.test(lexical)) return lexical;
-	throw terminal("site-definition-invalid", new Error(`${label} is not an IRI`));
+	const iri = termIri(value);
+	if (!iri) throw terminal("site-definition-invalid", new Error(`${label} is not an IRI`));
+	return iri;
 }
 
 function literalTerm(value: unknown, label: string): string {
-	if (isRecord(value) && value.type === "literal" && text(value.value)) return value.value as string;
-	const lexical = text(value);
-	if (!lexical) throw terminal("site-definition-invalid", new Error(`${label} is not a literal`));
-	const match = /^"((?:\\.|[^"\\])*)"(?:\^\^<[^>]+>|@[A-Za-z0-9-]+)?$/.exec(lexical);
-	if (!match) return lexical;
-	try {
-		return JSON.parse(`"${match[1]}"`) as string;
-	} catch {
-		throw terminal("site-definition-invalid", new Error(`${label} has invalid escaping`));
-	}
+	const literal = termLiteral(value);
+	if (!literal) throw terminal("site-definition-invalid", new Error(`${label} is not a literal`));
+	return literal;
 }
 
 function validateReviewedBundle(bundle: ReviewedSiteBundleV1): void {

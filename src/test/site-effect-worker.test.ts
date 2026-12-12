@@ -168,19 +168,23 @@ class RecordingGraph implements GraphWriter {
 	async sparqlQuery(): Promise<unknown> {
 		const bundle = REVIEWED_GARDEN_SITE_BUNDLE;
 		return {
-			rows: [
-				{
-					definition: {
-						type: "iri",
-						value: `urn:mnemosyne:local:graph:${TARGET_GRAPH}:projection:site:definition:garden`,
+			resultType: "solutions",
+			head: { vars: ["definition", "bundleId", "bundleVersion", "package", "version", "layoutSha"] },
+			results: {
+				bindings: [
+					{
+						definition: {
+							type: "uri",
+							value: `urn:mnemosyne:local:graph:${TARGET_GRAPH}:projection:site:definition:garden`,
+						},
+						bundleId: { type: "literal", value: bundle.bundleId },
+						bundleVersion: { type: "literal", value: bundle.bundleVersion },
+						package: { type: "literal", value: bundle.packageName },
+						version: { type: "literal", value: bundle.version },
+						layoutSha: { type: "literal", value: bundle.layoutSeedSha256 },
 					},
-					bundleId: { type: "literal", value: bundle.bundleId },
-					bundleVersion: { type: "literal", value: bundle.bundleVersion },
-					package: { type: "literal", value: bundle.packageName },
-					version: { type: "literal", value: bundle.version },
-					layoutSha: { type: "literal", value: bundle.layoutSeedSha256 },
-				},
-			],
+				],
+			},
 		};
 	}
 

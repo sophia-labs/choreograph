@@ -130,7 +130,7 @@ export class GardenDocumentCell {
 							// paged reader meets the real shape (exam 2, weak test: this used to omit them).
 							text: JSON.stringify(
 								args.format === "ids_only"
-									? { document_id: documentId, format: "ids_only", block_ids: [], block_count: 0 }
+									? { documentId, format: "ids_only", blockIds: [], blockCount: 0 }
 									: gardenReadPage(String(args.graph_id ?? "g1"), documentId, content, args),
 							),
 						},
@@ -143,7 +143,12 @@ export class GardenDocumentCell {
 			}
 			if (tool === "sparql_query") {
 				return {
-					content: [{ type: "text", text: JSON.stringify({ resultType: "solutions", variables: [], rows: [] }) }],
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify({ resultType: "solutions", head: { vars: [] }, results: { bindings: [] } }),
+						},
+					],
 				};
 			}
 			if (tool === "search_documents") {
@@ -164,13 +169,13 @@ function gardenReadPage(graphId: string, documentId: string, content: string, ar
 	const next = offset + [...visible].length;
 	const complete = next >= chars.length;
 	return {
-		graph_id: graphId,
-		document_id: documentId,
+		graphId,
+		documentId,
 		format: String(args.format ?? "markdown"),
 		content: visible,
 		fragment: offset > 0 || !complete,
 		offset,
-		nextOffset: complete ? null : next,
+		nextCursor: complete ? null : String(next),
 		complete,
 		totalChars: chars.length,
 		maxChars,

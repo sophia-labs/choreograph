@@ -113,7 +113,7 @@ describe("tool targets: what a write touched, ids only", () => {
 			[{ kind: "document", id: "fresh-1", change: "created", title: "Fresh" }],
 		);
 		assert.deepEqual(
-			toolResultTargets("write_document", JSON.stringify({ document_id: "plan", revision: 5, content: "body" })),
+			toolResultTargets("write_document", JSON.stringify({ documentId: "plan", revision: 5, content: "body" })),
 			[{ kind: "document", id: "plan", change: "edited", revisionAfter: 5 }],
 		);
 		// A title that is not one line of at most 200 characters is left out, never cut or kept.

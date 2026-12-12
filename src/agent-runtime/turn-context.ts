@@ -110,12 +110,12 @@ export async function admitTurnContextRefs(
 				// block. An answer that names nothing (prose, an empty object, an unparseable text) proves nothing.
 				const named = resultObject(result);
 				if (!named) return false;
-				const answeredFor = named.document_id ?? named.documentId;
+				const answeredFor = named.documentId;
 				if (answeredFor !== documentId) return false;
 				if (blockId === undefined) return true;
 				const block =
 					named.block && typeof named.block === "object" ? (named.block as Record<string, unknown>) : {};
-				const answeredBlock = block.id ?? block.blockId ?? block.block_id ?? named.block_id ?? named.blockId;
+				const answeredBlock = block.id ?? block.blockId ?? named.blockId;
 				return answeredBlock === blockId;
 			} catch {
 				return false;

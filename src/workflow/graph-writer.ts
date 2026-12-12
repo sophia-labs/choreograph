@@ -173,6 +173,11 @@ interface ReadPage {
 	readonly revision?: number;
 }
 
+/** `read_document` pages by character offset; its `nextCursor` is that offset as a string. */
+function offsetCursor(value: unknown): number | undefined {
+	return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
 function readPage(raw: unknown): ReadPage {
 	const parsed = unwrapMcpPayload(raw);
 	const record = isRecord(parsed) ? parsed : {};
@@ -183,18 +188,18 @@ function readPage(raw: unknown): ReadPage {
 		chars: [...text].length,
 		...(typeof record.complete === "boolean" ? { complete: record.complete } : {}),
 		...(number(record.offset) !== undefined ? { offset: number(record.offset) } : {}),
-		...(record.nextOffset === null ? { nextOffset: null } : {}),
-		...(number(record.nextOffset) !== undefined ? { nextOffset: number(record.nextOffset) } : {}),
+		...(record.nextCursor === null ? { nextOffset: null } : {}),
+		...(offsetCursor(record.nextCursor) !== undefined ? { nextOffset: offsetCursor(record.nextCursor) } : {}),
 		...(number(record.totalChars) !== undefined ? { totalChars: number(record.totalChars) } : {}),
-		...(typeof record.graph_id === "string" ? { graphId: record.graph_id } : {}),
-		...(typeof record.document_id === "string" ? { documentId: record.document_id } : {}),
+		...(typeof record.graphId === "string" ? { graphId: record.graphId } : {}),
+		...(typeof record.documentId === "string" ? { documentId: record.documentId } : {}),
 		...(number(record.revision) !== undefined ? { revision: number(record.revision) } : {}),
 	};
 }
 
 /**
  * Read a document whole from a cell that pages `read_document` (garden since r20260807a, 2026-08-07: `offset`,
- * `nextOffset`, `complete`, `totalChars` on every page). Strict (exam 1): it succeeds only when a page says
+ * `nextCursor` (the next offset as a string), `complete`, `totalChars` on every page). Strict (exam 1): it succeeds only when a page says
  * `complete: true`; every page begins exactly where the last ended (the first at 0), and an unfinished page carries text
  * and names the offset right after it; the graph, the document, its revision and its total are the same on every page;
  * a completed read holds exactly the total; no page and no document is over `MAX_DOCUMENT_READ_CHARS`, and no read takes
@@ -501,7 +506,7 @@ export function extractFoundDocuments(raw: unknown): FoundDocument[] {
 		}
 		if (value && typeof value === "object") {
 			const record = value as Record<string, unknown>;
-			const id = record.document_id ?? record.documentId ?? record.id;
+			const id = record.documentId ?? record.id;
 			if (typeof id === "string" && id && !seen.has(id)) {
 				seen.add(id);
 				const title = typeof record.title === "string" ? record.title : undefined;
@@ -533,17 +538,15 @@ export function normalizeGraphDocumentRead(
 	const parsed = unwrapMcpPayload(raw);
 	const record = isRecord(parsed) ? parsed : {};
 	const graphId =
-		stringField(record, ["graph_id", "graphId"]) ??
-		stringField(isRecord(raw) ? raw : {}, ["graph_id", "graphId"]) ??
-		fallback.graphId;
+		stringField(record, ["graphId"]) ?? stringField(isRecord(raw) ? raw : {}, ["graphId"]) ?? fallback.graphId;
 	const documentId =
-		stringField(record, ["document_id", "documentId", "id"]) ??
-		stringField(isRecord(raw) ? raw : {}, ["document_id", "documentId", "id"]) ??
+		stringField(record, ["documentId", "id"]) ??
+		stringField(isRecord(raw) ? raw : {}, ["documentId", "id"]) ??
 		fallback.documentId;
 	const format = normalizeReadFormat(stringField(record, ["format"]) ?? fallback.format);
 	const text = documentTextFromRecord(record, parsed);
 	const blocks = extractDocumentBlocks(parsed, documentId);
-	const blockCount = numberField(record, ["block_count", "blockCount"]);
+	const blockCount = numberField(record, ["blockCount"]);
 
 	return {
 		graphId,
@@ -555,9 +558,9 @@ export function normalizeGraphDocumentRead(
 		blocks,
 		blockCount: blockCount ?? (blocks.length > 0 ? blocks.length : undefined),
 		revision: numberField(record, ["revision", "rev"]),
-		changeId: stringField(record, ["change_id", "changeId", "snapshot_id", "snapshotId"]),
-		createdAt: stringField(record, ["created_at", "createdAt"]),
-		updatedAt: stringField(record, ["updated_at", "updatedAt"]),
+		changeId: stringField(record, ["changeId", "snapshotId"]),
+		createdAt: stringField(record, ["createdAt"]),
+		updatedAt: stringField(record, ["updatedAt"]),
 		raw,
 	};
 }
@@ -602,7 +605,7 @@ function documentTextFromRecord(record: Record<string, unknown>, parsed: unknown
 	const direct = stringField(record, ["content", "text", "markdown", "xml", "body"]);
 	if (direct !== undefined) return direct;
 	const nested = isRecord(parsed) ? parsed : {};
-	const tiptap = asRecord(nested.tiptapJson) ?? asRecord(nested.tiptap_json);
+	const tiptap = asRecord(nested.tiptapJson);
 	if (tiptap) return textFromTipTapNode(tiptap).join("\n").trim() || undefined;
 	return undefined;
 }
@@ -616,8 +619,8 @@ function extractDocumentBlocks(value: unknown, documentId: string): GraphDocumen
 				return { blockId: entry, blockUri: documentBlockUri(documentId, entry) };
 			}
 			if (!isRecord(entry)) return undefined;
-			const blockId = stringField(entry, ["id", "block_id", "blockId", "nodeId"]);
-			const type = stringField(entry, ["type", "block_type", "blockType", "tag"]);
+			const blockId = stringField(entry, ["id", "blockId", "nodeId"]);
+			const type = stringField(entry, ["type", "blockType", "tag"]);
 			const renderedNodeText = textFromTipTapNode(entry).join("\n").trim();
 			const text = (stringField(entry, ["text", "content", "markdown"]) ?? renderedNodeText) || undefined;
 			const attrs = asRecord(entry.attrs) ?? asRecord(entry.attributes);
@@ -636,7 +639,6 @@ function unwrapBlocksSource(value: unknown): unknown[] | undefined {
 	if (Array.isArray(value)) return value;
 	if (!isRecord(value)) return undefined;
 	if (Array.isArray(value.blocks)) return value.blocks;
-	if (Array.isArray(value.block_ids)) return value.block_ids;
 	if (Array.isArray(value.blockIds)) return value.blockIds;
 	const tree = asRecord(value.tree);
 	if (tree && Array.isArray(tree.blocks)) return tree.blocks;

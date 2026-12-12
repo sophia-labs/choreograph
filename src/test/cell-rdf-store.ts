@@ -1,7 +1,7 @@
 /**
  * A real in-process SPARQL cell for tests: the same Oxigraph engine gardend
  * embeds, answering `sparql_query` in gardend's result shape
- * (`{resultType, variables, rows: [{var: N-Triples term}], quadCount}`),
+ * (W3C SPARQL JSON: `{resultType, head:{vars}, results:{bindings:[{var:{type,value}}]}}`),
  * wrapped as an MCP CallToolResult the way the hosted proxy returns it.
  */
 import { Store } from "oxigraph";
@@ -22,23 +22,42 @@ export class CellRdfStore {
 		this.store.update(scopeUpdateToUserRdfGraph(graphId, sparql));
 	}
 
-	/** gardend `sparql_query`, MCP-wrapped. */
+	/** gardend `sparql_query`, MCP-wrapped, in W3C SPARQL JSON. */
 	query(sparql: string): unknown {
 		const results = this.store.query(sparql);
-		const quadCount = this.store.size;
 		const body =
 			typeof results === "boolean"
-				? { resultType: "boolean", variables: [], rows: [], boolean: results, quadCount }
-				: {
-						resultType: "solutions",
-						variables: [] as string[],
-						rows: (results as Map<string, { toString(): string }>[]).map((row) =>
-							Object.fromEntries([...row].map(([name, term]) => [name, term.toString()])),
-						),
-						quadCount,
-					};
+				? { resultType: "boolean", head: {}, boolean: results }
+				: solutionsBody(results as Map<string, OxiTerm>[]);
 		return { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body };
 	}
+}
+
+interface OxiTerm {
+	readonly termType: string;
+	readonly value: string;
+	readonly language?: string;
+	readonly datatype?: { readonly value: string };
+}
+
+function sparqlTerm(term: OxiTerm): Record<string, string> {
+	if (term.termType === "NamedNode") return { type: "uri", value: term.value };
+	if (term.termType === "BlankNode") return { type: "bnode", value: term.value };
+	if (term.language) return { type: "literal", value: term.value, "xml:lang": term.language };
+	const datatype = term.datatype?.value;
+	if (datatype && datatype !== "http://www.w3.org/2001/XMLSchema#string") {
+		return { type: "literal", value: term.value, datatype };
+	}
+	return { type: "literal", value: term.value };
+}
+
+function solutionsBody(rows: Map<string, OxiTerm>[]): Record<string, unknown> {
+	const vars = new Set<string>();
+	const bindings = rows.map((row) => {
+		for (const name of row.keys()) vars.add(name);
+		return Object.fromEntries([...row].map(([name, term]) => [name, sparqlTerm(term)]));
+	});
+	return { resultType: "solutions", head: { vars: [...vars] }, results: { bindings } };
 }
 
 export interface SeedModeInput {

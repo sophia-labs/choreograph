@@ -279,7 +279,7 @@ export class DevelopmentGarden {
 					title: String(item.title ?? item.documentId),
 					updatedAt: String(item.updatedAt ?? ""),
 				})),
-			nextCursor: typeof page.page?.nextCursor === "string" ? page.page.nextCursor : null,
+			nextCursor: typeof page.nextCursor === "string" ? page.nextCursor : null,
 		};
 	}
 	async readNotebook(documentId: string): Promise<{ notebook: NotebookDocument; documentVersion: string }> {

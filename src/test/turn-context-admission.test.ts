@@ -26,11 +26,11 @@ function graphAsPerson(documents: Record<string, readonly string[]>) {
 		const documentId = String(args.document_id ?? args.documentId);
 		const blocks = documents[documentId];
 		if (!blocks) return missing(`document not found: ${documentId}`);
-		if (tool === "read_document") return text({ document_id: documentId, block_ids: blocks.slice(0, 1) });
+		if (tool === "read_document") return text({ documentId: documentId, blockIds: blocks.slice(0, 1) });
 		if (tool === "get_block") {
 			const blockId = String(args.blockId);
 			return blocks.includes(blockId)
-				? text({ document_id: documentId, block_id: blockId })
+				? text({ documentId: documentId, blockId: blockId })
 				: missing(`block not found: ${blockId}`);
 		}
 		throw new Error(`unexpected tool ${tool}`);
@@ -52,7 +52,7 @@ describe("exam 1: a context ref is named to the model only when the bound graph 
 			throw new Error("cell unavailable");
 		};
 		assert.deepEqual(await admitTurnContextRefs(["q3-plan"], throwing), []);
-		const elsewhere: TurnContextRefReader = async () => text({ document_id: "another-doc" });
+		const elsewhere: TurnContextRefReader = async () => text({ documentId: "another-doc" });
 		assert.deepEqual(await admitTurnContextRefs(["q3-plan"], elsewhere), []);
 		assert.deepEqual(await admitTurnContextRefs(["q3-plan"], undefined), []);
 		assert.deepEqual(await admitTurnContextRefs(undefined, graphAsPerson({ "q3-plan": [] }).read), []);
@@ -83,8 +83,8 @@ describe("exam 2, E: a context ref is admitted only on an answer that names it",
 		assert.deepEqual(await admitTurnContextRefs(["missing"], answering(prose)), []);
 		assert.deepEqual(await admitTurnContextRefs(["missing"], answering({})), []);
 		assert.deepEqual(await admitTurnContextRefs(["missing"], answering({ content: [] })), []);
-		assert.deepEqual(await admitTurnContextRefs(["missing"], answering(text({ block_ids: [] }))), []);
-		assert.deepEqual(await admitTurnContextRefs(["missing"], answering(text({ document_id: 7 }))), []);
+		assert.deepEqual(await admitTurnContextRefs(["missing"], answering(text({ blockIds: [] }))), []);
+		assert.deepEqual(await admitTurnContextRefs(["missing"], answering(text({ documentId: 7 }))), []);
 		assert.deepEqual(
 			await admitTurnContextRefs(["missing"], answering({ content: [{ type: "text", text: "{broken" }] })),
 			[],
@@ -92,22 +92,19 @@ describe("exam 2, E: a context ref is admitted only on an answer that names it",
 		assert.deepEqual(await admitTurnContextRefs(["missing"], answering("ok")), []);
 	});
 
-	it("admits a document on an answer naming it, in either spelling, as garden's structured or text answer", async () => {
-		assert.deepEqual(await admitTurnContextRefs(["q3-plan"], answering(text({ document_id: "q3-plan" }))), [
-			"q3-plan",
-		]);
+	it("admits a document on an answer naming it, as garden's structured or text answer", async () => {
 		assert.deepEqual(await admitTurnContextRefs(["q3-plan"], answering(text({ documentId: "q3-plan" }))), [
 			"q3-plan",
 		]);
 		assert.deepEqual(
-			await admitTurnContextRefs(["q3-plan"], answering({ structuredContent: { document_id: "q3-plan" } })),
+			await admitTurnContextRefs(["q3-plan"], answering({ structuredContent: { documentId: "q3-plan" } })),
 			["q3-plan"],
 		);
 	});
 
 	it("admits a block only on an answer naming its document and the block, as garden's get_block does", async () => {
 		const gardenBlock = (documentId: string, blockId: string) =>
-			text({ graph_id: "g1", document_id: documentId, block: { id: blockId, index: 0 } });
+			text({ graphId: "g1", documentId: documentId, block: { id: blockId, index: 0 } });
 		assert.deepEqual(await admitTurnContextRefs(["notes#b7"], answering(gardenBlock("notes", "b7"))), ["notes#b7"]);
 		assert.deepEqual(
 			await admitTurnContextRefs(["notes#b7"], answering(gardenBlock("notes", "b9"))),
@@ -115,7 +112,7 @@ describe("exam 2, E: a context ref is admitted only on an answer that names it",
 			"another block",
 		);
 		assert.deepEqual(
-			await admitTurnContextRefs(["notes#b7"], answering(text({ document_id: "notes" }))),
+			await admitTurnContextRefs(["notes#b7"], answering(text({ documentId: "notes" }))),
 			[],
 			"no block named",
 		);

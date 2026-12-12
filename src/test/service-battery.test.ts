@@ -493,24 +493,23 @@ const GRAPH_ACTIVATING_BODY = JSON.stringify({
 
 function idsOnly(blockIds: readonly string[]): Record<string, unknown> {
 	return mcpResult({
-		graph_id: graphId,
-		document_id: payloadDocumentId,
+		graphId,
+		documentId: payloadDocumentId,
 		format: "ids_only",
-		block_ids: [...blockIds],
-		block_count: blockIds.length,
+		blockIds: [...blockIds],
+		blockCount: blockIds.length,
 	});
 }
 
 function sparqlRows(count: number, warnings: readonly string[] = []): Record<string, unknown> {
 	return mcpResult({
-		resultType: "bindings",
-		variables: ["s"],
-		rows: Array.from({ length: count }, () => ({
-			s: `http://mnemosyne.dev/graph/${graphId}/doc/${payloadDocumentId}`,
-		})),
-		boolean: null,
-		graph: null,
-		quadCount: count,
+		resultType: "solutions",
+		head: { vars: ["s"] },
+		results: {
+			bindings: Array.from({ length: count }, () => ({
+				s: { type: "uri", value: `http://mnemosyne.dev/graph/${graphId}/doc/${payloadDocumentId}` },
+			})),
+		},
 		warnings,
 	});
 }
@@ -582,16 +581,11 @@ function serviceDoors(subject: ServiceScenarioV1, overrides: Partial<Record<Serv
 		write: async () =>
 			mcpResult({
 				success: true,
-				graph_id: graphId,
 				graphId,
-				document_id: payloadDocumentId,
 				documentId: payloadDocumentId,
 				title: subject.payload.title,
-				block_ids: [...WRITTEN_BLOCK_IDS],
 				blockIds: [...WRITTEN_BLOCK_IDS],
-				durability_checked: true,
 				durabilityChecked: true,
-				source_format: "markdown",
 				sourceFormat: "markdown",
 				warnings: [],
 			}),
@@ -599,7 +593,7 @@ function serviceDoors(subject: ServiceScenarioV1, overrides: Partial<Record<Serv
 		project: async () => sparqlRows(1),
 		"record-ids": async () => idsOnly(WRITTEN_BLOCK_IDS),
 		"ledger-create": async () => mcpResult({ success: true, documentId: `obs-svc-findings-${subject.runId}` }),
-		"ledger-write": async () => mcpResult({ success: true, block_ids: ["blk-l1"], blockIds: ["blk-l1"] }),
+		"ledger-write": async () => mcpResult({ success: true, blockIds: ["blk-l1"] }),
 	};
 	const seen = new Map<string, number>();
 	const calls: RecordedCall[] = [];

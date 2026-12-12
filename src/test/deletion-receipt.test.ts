@@ -110,7 +110,7 @@ const gardenWiresDeleted = (...ids: string[]) =>
 		success: true,
 		type: "wires",
 		graph_id: "g1",
-		deleted: ids.map((id) => ({ wire_id: id, wireId: id, value: { ok: true } })),
+		deleted: ids.map((id) => ({ wireId: id, value: { ok: true } })),
 		deleted_count: ids.length,
 	});
 

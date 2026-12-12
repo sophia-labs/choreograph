@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "@sophia-labs/canonical-json";
 import { mintAgentUri } from "../agent-subject/agent-ontology.js";
 import type { HostArgumentPolicyName } from "../capabilities/argument-policy.js";
+import { sparqlSolutions, termIri, termLiteral } from "../sparql-results.js";
 
 export const AGT_NS = "http://mnemosyne.dev/agent#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -384,63 +385,28 @@ function sortedUnique(values: readonly string[]): string[] {
 }
 
 function sparqlSolutionRows(value: unknown): Record<string, unknown>[] {
-	const unwrapped = unwrapStructured(value);
-	if (!isRecord(unwrapped) || !Array.isArray(unwrapped.rows)) {
+	const solutions = sparqlSolutions(value);
+	if (!solutions) {
 		throw new AgentModeError("mode_unavailable", "sparql_query did not return a solutions result");
 	}
-	const resultType = unwrapped.resultType ?? unwrapped.result_type;
-	if (resultType !== undefined && resultType !== "solutions") {
-		throw new AgentModeError("mode_unavailable", `sparql_query returned ${String(resultType)}, not solutions`);
+	if (solutions.resultType !== undefined && solutions.resultType !== "solutions") {
+		throw new AgentModeError(
+			"mode_unavailable",
+			`sparql_query returned ${String(solutions.resultType)}, not solutions`,
+		);
 	}
-	const warnings = Array.isArray(unwrapped.warnings) ? unwrapped.warnings : [];
-	if (warnings.some((warning) => typeof warning === "string" && /truncat/i.test(warning))) {
+	if (solutions.warnings.some((warning) => /truncat/i.test(warning))) {
 		throw new AgentModeError("mode_unavailable", "mode catalog query result was truncated");
 	}
-	return unwrapped.rows.filter(isRecord);
+	return solutions.bindings as Record<string, unknown>[];
 }
 
-function unwrapStructured(value: unknown): unknown {
-	if (!isRecord(value)) return value;
-	if (Array.isArray(value.rows)) return value;
-	for (const key of ["structuredContent", "structured_content", "result"] as const) {
-		if (value[key] !== undefined) return unwrapStructured(value[key]);
-	}
-	if (Array.isArray(value.content)) {
-		for (const entry of value.content) {
-			if (!isRecord(entry) || typeof entry.text !== "string") continue;
-			try {
-				return unwrapStructured(JSON.parse(entry.text) as unknown);
-			} catch {
-				// Continue with the next content entry.
-			}
-		}
-	}
-	return value;
-}
-
-/** gardend renders terms in N-Triples form; also accept `{type:"iri",value}`. */
+/** An IRI term (`type: "uri"`) of a W3C SPARQL JSON binding. */
 function iriTerm(value: unknown): string | undefined {
-	if (isRecord(value) && (value.type === "iri" || value.type === "uri") && typeof value.value === "string") {
-		return value.value;
-	}
-	if (typeof value !== "string") return undefined;
-	if (value.startsWith("<") && value.endsWith(">")) return value.slice(1, -1);
-	if (/^(?:https?|urn):/.test(value)) return value;
-	return undefined;
+	return termIri(value);
 }
 
+/** A literal term of a W3C SPARQL JSON binding. */
 function literalTerm(value: unknown): string | undefined {
-	if (isRecord(value) && value.type === "literal" && typeof value.value === "string") return value.value;
-	if (typeof value !== "string") return undefined;
-	const match = /^"((?:\\.|[^"\\])*)"(?:\^\^<[^>]+>|@[A-Za-z0-9-]+)?$/.exec(value);
-	if (!match) return value.startsWith("<") ? undefined : value;
-	try {
-		return JSON.parse(`"${match[1]}"`) as string;
-	} catch {
-		return undefined;
-	}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+	return termLiteral(value);
 }

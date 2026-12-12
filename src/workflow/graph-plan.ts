@@ -38,6 +38,11 @@
  */
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@sophia-labs/canonical-json";
+import { isSparqlTerm, type SparqlTerm, sparqlSolutions } from "../sparql-results.js";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export const GRAPH_PLAN_WORKFLOW_NAME = "graph-plan-v1";
 export const GRAPH_PLAN_SCHEMA = "sophia.graph-plan.v1" as const;
@@ -150,88 +155,29 @@ export function assertIri(value: string, what: string): void {
 	}
 }
 
-/** Parse one N-Triples term as gardend's `sparql_query` rows carry it (`<iri>`, `"lit"^^<dt>`, `"lit"@en`, `_:b`). */
-export function parseTerm(raw: string): Term {
-	const text = raw.trim();
-	if (text.startsWith("<") && text.endsWith(">")) return { kind: "iri", value: text.slice(1, -1) };
-	if (text.startsWith("_:")) return { kind: "blank", value: text.slice(2) };
-	if (text.startsWith('"')) {
-		let i = 1;
-		let value = "";
-		while (i < text.length && text[i] !== '"') {
-			if (text[i] === "\\") {
-				const next = text[i + 1];
-				const simple: Record<string, string> = {
-					n: "\n",
-					r: "\r",
-					t: "\t",
-					'"': '"',
-					"\\": "\\",
-					b: "\b",
-					f: "\f",
-					"'": "'",
-				};
-				if (next === "u" || next === "U") {
-					const len = next === "u" ? 4 : 8;
-					value += String.fromCodePoint(Number.parseInt(text.slice(i + 2, i + 2 + len), 16));
-					i += 2 + len;
-					continue;
-				}
-				value += simple[next] ?? next;
-				i += 2;
-				continue;
-			}
-			value += text[i];
-			i += 1;
-		}
-		const rest = text.slice(i + 1);
-		if (rest.startsWith("^^<") && rest.endsWith(">")) return { kind: "literal", value, datatype: rest.slice(3, -1) };
-		if (rest.startsWith("@")) return { kind: "literal", value, lang: rest.slice(1) };
-		return { kind: "literal", value };
-	}
-	// A bare token (some SPARQL faces print plain literals unquoted): keep it as a literal.
-	return { kind: "literal", value: text };
+/** One typed SPARQL result term (W3C JSON) as a plan term. */
+export function planTerm(term: SparqlTerm): Term {
+	if (term.type === "uri") return { kind: "iri", value: term.value };
+	if (term.type === "bnode") return { kind: "blank", value: term.value };
+	if (term.datatype !== undefined) return { kind: "literal", value: term.value, datatype: term.datatype };
+	const lang = term["xml:lang"];
+	if (lang !== undefined) return { kind: "literal", value: term.value, lang };
+	return { kind: "literal", value: term.value };
 }
 
-/** Accept the shapes a `sparql_query` tool result arrives in (structuredContent, a text part, or the rows themselves). */
+/** Read a `sparql_query` answer (W3C results, bare or MCP-wrapped) for `SELECT ?s ?p ?o` into triples. */
 export function triplesFromSparqlResult(result: unknown): Triple[] {
-	const rows = findRows(result);
-	if (!rows) throw new GraphPlanError(["the graph answered something that is not a SELECT result"]);
+	const solutions = sparqlSolutions(result);
+	if (!solutions) throw new GraphPlanError(["the graph answered something that is not a SELECT result"]);
 	const triples: Triple[] = [];
-	for (const row of rows) {
-		if (!isRecord(row)) continue;
-		const s = typeof row.s === "string" ? parseTerm(row.s) : undefined;
-		const p = typeof row.p === "string" ? parseTerm(row.p) : undefined;
-		const o = typeof row.o === "string" ? parseTerm(row.o) : undefined;
+	for (const row of solutions.bindings) {
+		const s = isSparqlTerm(row.s) ? planTerm(row.s) : undefined;
+		const p = isSparqlTerm(row.p) ? planTerm(row.p) : undefined;
+		const o = isSparqlTerm(row.o) ? planTerm(row.o) : undefined;
 		if (!s || !p || !o || s.kind === "literal" || p.kind !== "iri") continue;
 		triples.push({ s: s.kind === "blank" ? `_:${s.value}` : s.value, p: p.value, o });
 	}
 	return triples;
-}
-
-function findRows(value: unknown): unknown[] | undefined {
-	if (Array.isArray(value)) return value;
-	if (!isRecord(value)) return undefined;
-	if (Array.isArray(value.rows)) return value.rows;
-	if (isRecord(value.structuredContent)) return findRows(value.structuredContent);
-	if (isRecord(value.result)) return findRows(value.result);
-	if (Array.isArray(value.content)) {
-		for (const part of value.content) {
-			if (isRecord(part) && typeof part.text === "string") {
-				try {
-					const parsed = findRows(JSON.parse(part.text));
-					if (parsed) return parsed;
-				} catch {
-					// not JSON; keep looking
-				}
-			}
-		}
-	}
-	return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Compile a definition graph's triples into a plan, or refuse with every problem found. */

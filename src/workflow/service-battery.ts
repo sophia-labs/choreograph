@@ -417,7 +417,7 @@ export function buildServiceScenario(request: ServiceScenarioBuildRequest): Buil
 				kind: "block_identity",
 				code: "identity",
 				left: { scenarioPath: "expected.blockIds" },
-				right: { beat: "verify-ids", path: "value.structuredContent.block_ids" },
+				right: { beat: "verify-ids", path: "value.structuredContent.blockIds" },
 			},
 		);
 	}
@@ -427,7 +427,7 @@ export function buildServiceScenario(request: ServiceScenarioBuildRequest): Buil
 		code: "projection",
 		fromBeat: "write",
 		toBeat: "project",
-		ref: { beat: "project", path: "value.structuredContent.rows" },
+		ref: { beat: "project", path: "value.structuredContent.results.bindings" },
 		warnRef: { beat: "project", path: "value.structuredContent.warnings" },
 		maxMs: SERVICE_PROJECTION_MAX_MS,
 		minRows: SERVICE_PROJECTION_MIN_ROWS,

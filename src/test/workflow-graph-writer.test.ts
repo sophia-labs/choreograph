@@ -175,17 +175,17 @@ describe("makeHostedGraphWriter — cell tool contract (camelCase) + graph scopi
 				calls.push({ tool, args });
 				return {
 					structuredContent: {
-						graph_id: GRAPH,
-						document_id: "agent-prompt-phanes-system",
+						graphId: GRAPH,
+						documentId: "agent-prompt-phanes-system",
 						format: "markdown",
 						content: "You are Phanes.",
 						// The page fields garden sends on every read since r20260807a (2026-08-07).
 						offset: 0,
-						nextOffset: null,
+						nextCursor: null,
 						complete: true,
 						totalChars: 15,
 						revision: 7,
-						change_id: "chg-7",
+						changeId: "chg-7",
 						blocks: [{ id: "identity", type: "paragraph", text: "You are Phanes." }],
 					},
 				};
@@ -209,7 +209,7 @@ describe("makeHostedGraphWriter — cell tool contract (camelCase) + graph scopi
 describe("normalizeGraphDocumentRead", () => {
 	it("unwraps JSON carried in MCP text content and fails to invent graph identity", () => {
 		const normalized = normalizeGraphDocumentRead(
-			{ content: [{ type: "text", text: JSON.stringify({ document_id: "charter", content: "Bounded waves." }) }] },
+			{ content: [{ type: "text", text: JSON.stringify({ documentId: "charter", content: "Bounded waves." }) }] },
 			{ graphId: "phanes", documentId: "fallback", format: "markdown" },
 		);
 		assert.equal(normalized.graphId, "phanes");
@@ -221,7 +221,7 @@ describe("normalizeGraphDocumentRead", () => {
 
 /**
  * A cell that pages `read_document` exactly as garden r20261002 does (document_mcp_service.rs:14,138-168): 65,536
- * characters unless `maxChars` (clamped to 1..262,144) is passed, from `offset`, answering `nextOffset`, `complete`
+ * characters unless `maxChars` (clamped to 1..262,144) is passed, from `offset`, answering `nextCursor`, `complete`
  * and `totalChars`. Writes keep the content as given and remember the arguments.
  */
 function pagingCell(initial: Record<string, string> = {}) {
@@ -237,7 +237,7 @@ function pagingCell(initial: Record<string, string> = {}) {
 					documentId,
 					gardenDocumentFace(String(args.content), typeof args.format === "string" ? args.format : undefined),
 				);
-				return { structuredContent: { document_id: documentId, revision: 1 } };
+				return { structuredContent: { documentId, revision: 1 } };
 			}
 			if (tool !== "read_document") throw new Error(`unexpected tool ${tool}`);
 			const content = documents.get(documentId);
@@ -250,12 +250,12 @@ function pagingCell(initial: Record<string, string> = {}) {
 			const complete = next >= chars.length;
 			return {
 				structuredContent: {
-					graph_id: GRAPH,
-					document_id: documentId,
+					graphId: GRAPH,
+					documentId,
 					format: args.format ?? "markdown",
 					content: visible,
 					offset,
-					nextOffset: complete ? null : next,
+					nextCursor: complete ? null : String(next),
 					complete,
 					totalChars: chars.length,
 					maxChars,
@@ -279,7 +279,7 @@ describe("readDocument reads the whole document, page by page (the 65,536-charac
 		assert.equal(calls.length, 1, "one page of 262,144 holds it");
 	});
 
-	it("follows nextOffset until complete for a document longer than the largest page", async () => {
+	it("follows nextCursor until complete for a document longer than the largest page", async () => {
 		const long = "abc\n".repeat(150_000);
 		const { proxy, calls } = pagingCell({ long });
 		const document = await makeHostedGraphWriter(proxy).readDocument(GRAPH, "long");
@@ -297,11 +297,11 @@ describe("readDocument reads the whole document, page by page (the 65,536-charac
 			async callTool() {
 				return {
 					structuredContent: {
-						graph_id: GRAPH,
-						document_id: "stuck",
+						graphId: GRAPH,
+						documentId: "stuck",
 						content: "",
 						offset: 0,
-						nextOffset: 0,
+						nextCursor: "0",
 						complete: false,
 						totalChars: 10,
 					},
@@ -314,11 +314,11 @@ describe("readDocument reads the whole document, page by page (the 65,536-charac
 				const offset = Number(args.offset ?? 0);
 				return {
 					structuredContent: {
-						graph_id: GRAPH,
-						document_id: "huge",
+						graphId: GRAPH,
+						documentId: "huge",
 						content: "y".repeat(262_144),
 						offset,
-						nextOffset: offset + 262_144,
+						nextCursor: String(offset + 262_144),
 						complete: false,
 						totalChars: MAX_DOCUMENT_READ_CHARS * 2,
 					},
@@ -349,14 +349,14 @@ function scriptedCell(
 	return { proxy, calls };
 }
 
-const page = (fields: Record<string, unknown>) => ({ graph_id: GRAPH, document_id: "doc", revision: 3, ...fields });
+const page = (fields: Record<string, unknown>) => ({ graphId: GRAPH, documentId: "doc", revision: 3, ...fields });
 
 describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 	const read = (cell: { proxy: HostedMnemosyneProxy }) => makeHostedGraphWriter(cell.proxy).readDocument(GRAPH, "doc");
 
 	it("succeeds only on an explicit complete: true, never on a page that says nothing", async () => {
 		// The exam's first reproduction: no `complete`, so the reader returned "partial" as the whole document.
-		await assert.rejects(read(scriptedCell([{ content: "partial", nextOffset: 7, totalChars: 100 }])), /complete/);
+		await assert.rejects(read(scriptedCell([{ content: "partial", nextCursor: "7", totalChars: 100 }])), /complete/);
 		await assert.rejects(read(scriptedCell([page({ content: "partial", offset: 0, totalChars: 7 })])), /complete/);
 		// A page that names a document whole is read whole.
 		const whole = await read(
@@ -367,8 +367,8 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 
 	it("refuses a page whose offset is not where the last page ended (the exam's regression: abc then abc again at 0)", async () => {
 		const regression = scriptedCell([
-			page({ content: "abc", offset: 0, nextOffset: 3, complete: false, totalChars: 6 }),
-			page({ content: "abc", offset: 0, nextOffset: 6, complete: true, totalChars: 6 }),
+			page({ content: "abc", offset: 0, nextCursor: "3", complete: false, totalChars: 6 }),
+			page({ content: "abc", offset: 0, nextCursor: "6", complete: true, totalChars: 6 }),
 		]);
 		await assert.rejects(read(regression), /offset/);
 		// A first page that does not begin at the beginning is refused too.
@@ -376,10 +376,10 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 			read(scriptedCell([page({ content: "def", offset: 3, complete: true, totalChars: 6 })])),
 			/offset/,
 		);
-		// And a nextOffset that skips text the page did not carry.
+		// And a nextCursor that skips text the page did not carry.
 		const skipping = scriptedCell([
-			page({ content: "abc", offset: 0, nextOffset: 5, complete: false, totalChars: 8 }),
-			page({ content: "fgh", offset: 5, nextOffset: null, complete: true, totalChars: 8 }),
+			page({ content: "abc", offset: 0, nextCursor: "5", complete: false, totalChars: 8 }),
+			page({ content: "fgh", offset: 5, nextCursor: null, complete: true, totalChars: 8 }),
 		]);
 		await assert.rejects(read(skipping), /offset/);
 	});
@@ -392,7 +392,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 					structuredContent: page({
 						content: "",
 						offset,
-						nextOffset: offset + 1,
+						nextCursor: String(offset + 1),
 						complete: false,
 						totalChars: 10,
 					}),
@@ -421,7 +421,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 					page({
 						content: "abc",
 						offset: 0,
-						nextOffset: 3,
+						nextCursor: "3",
 						complete: false,
 						totalChars: MAX_DOCUMENT_READ_CHARS + 1,
 					}),
@@ -441,7 +441,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 						structuredContent: page({
 							content: "x",
 							offset,
-							nextOffset: offset + 1,
+							nextCursor: String(offset + 1),
 							complete: false,
 							totalChars: 100_000,
 						}),
@@ -458,11 +458,11 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 	});
 
 	it("keeps the document's identity, revision and total stable across pages", async () => {
-		const first = page({ content: "abc", offset: 0, nextOffset: 3, complete: false, totalChars: 6 });
+		const first = page({ content: "abc", offset: 0, nextCursor: "3", complete: false, totalChars: 6 });
 		for (const [label, second] of [
 			[
 				"another document",
-				{ ...page({ content: "def", offset: 3, complete: true, totalChars: 6 }), document_id: "other" },
+				{ ...page({ content: "def", offset: 3, complete: true, totalChars: 6 }), documentId: "other" },
 			],
 			["a new revision", { ...page({ content: "def", offset: 3, complete: true, totalChars: 6 }), revision: 4 }],
 			[
@@ -475,7 +475,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 			],
 			[
 				"another graph",
-				{ ...page({ content: "def", offset: 3, complete: true, totalChars: 6 }), graph_id: "elsewhere" },
+				{ ...page({ content: "def", offset: 3, complete: true, totalChars: 6 }), graphId: "elsewhere" },
 			],
 			["a total that changed", page({ content: "def", offset: 3, complete: true, totalChars: 7 })],
 		] as const) {
@@ -493,7 +493,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 			/total|complete/,
 		);
 		const failing = scriptedCell([
-			page({ content: "abc", offset: 0, nextOffset: 3, complete: false, totalChars: 6 }),
+			page({ content: "abc", offset: 0, nextCursor: "3", complete: false, totalChars: 6 }),
 			() => ({ isError: true, content: [{ type: "text", text: "cell restarting" }] }),
 		]);
 		await assert.rejects(read(failing), /cell restarting|error/);
@@ -512,7 +512,7 @@ describe("exam 1: the paged reader is strict (graph-writer.ts:194,212)", () => {
 /**
  * Exam 2, finding D. A completed read must come from the cell that was asked, about the document that was asked, with
  * the total the cell counts. The replies below are the shape garden's `read_document` always sends since r20260807a
- * (`document_mcp_service.rs`: `graph_id`, `document_id`, `totalChars`, `offset`, `nextOffset`, `complete`; `revision`
+ * (`document_mcp_service.rs`: `graphId`, `documentId`, `totalChars`, `offset`, `nextCursor`, `complete`; `revision`
  * since r20260807b, hours later the same day), so refusing their absence refuses no cell this host is released against.
  * `revision` stays optional because the cells between those two commits did not send it; it must still agree across
  * pages (above).
@@ -532,7 +532,7 @@ describe("exam 2, D: a completed read must carry the cell's total and name the g
 			"identity and revision, but no total",
 		);
 		await assert.rejects(
-			read(scriptedCell([page({ content: "abc", offset: 0, nextOffset: 3, complete: false })])),
+			read(scriptedCell([page({ content: "abc", offset: 0, nextCursor: "3", complete: false })])),
 			/totalChars|total/,
 			"an unfinished first page without a total",
 		);
@@ -542,8 +542,8 @@ describe("exam 2, D: a completed read must carry the cell's total and name the g
 		const wrong = await read(
 			scriptedCell([
 				{
-					graph_id: "elsewhere",
-					document_id: "doc",
+					graphId: "elsewhere",
+					documentId: "doc",
 					revision: 1,
 					content: "abc",
 					offset: 0,
@@ -563,42 +563,42 @@ describe("exam 2, D: a completed read must carry the cell's total and name the g
 		await assert.rejects(
 			read(
 				scriptedCell([
-					{ ...page({ content: "abc", offset: 0, complete: true, totalChars: 3 }), document_id: "other" },
+					{ ...page({ content: "abc", offset: 0, complete: true, totalChars: 3 }), documentId: "other" },
 				]),
 			),
 			/document/,
 		);
 		const noGraph = page({ content: "abc", offset: 0, complete: true, totalChars: 3 });
-		delete (noGraph as Record<string, unknown>).graph_id;
+		delete (noGraph as Record<string, unknown>).graphId;
 		await assert.rejects(read(scriptedCell([noGraph])), /graph/);
 		const noDocument = page({ content: "abc", offset: 0, complete: true, totalChars: 3 });
-		delete (noDocument as Record<string, unknown>).document_id;
+		delete (noDocument as Record<string, unknown>).documentId;
 		await assert.rejects(read(scriptedCell([noDocument])), /document/);
 	});
 
 	it("still reads garden's real reply whole, with or without a revision, and across pages", async () => {
 		const real = {
-			graph_id: GRAPH,
-			document_id: "doc",
+			graphId: GRAPH,
+			documentId: "doc",
 			title: "Doc",
 			format: "markdown",
 			content: "hello",
 			fragment: false,
 			offset: 0,
-			nextOffset: null,
+			nextCursor: null,
 			complete: true,
 			totalChars: 5,
 			maxChars: 262_144,
 			revision: 7,
-			block_count: 1,
+			blockCount: 1,
 		};
 		assert.equal((await read(scriptedCell([real]))).text, "hello");
 		const { revision: _omitted, ...older } = real;
 		assert.equal((await read(scriptedCell([older]))).text, "hello", "a cell older than r20260807b sends no revision");
 		const paged = await read(
 			scriptedCell([
-				{ ...real, content: "hel", nextOffset: 3, complete: false, totalChars: 5, fragment: true },
-				{ ...real, content: "lo", offset: 3, nextOffset: null, complete: true, totalChars: 5, fragment: true },
+				{ ...real, content: "hel", nextCursor: "3", complete: false, totalChars: 5, fragment: true },
+				{ ...real, content: "lo", offset: 3, nextCursor: null, complete: true, totalChars: 5, fragment: true },
 			]),
 		);
 		assert.equal(paged.text, "hello");
