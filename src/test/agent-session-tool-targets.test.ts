@@ -100,6 +100,35 @@ describe("tool targets: what a write touched, ids only", () => {
 		);
 	});
 
+	it("names Nidra's question or certification by its IRI, and nothing of its answer", () => {
+		const id = "775edf00-c13b-4902-9558-a7a7b69c3dcd";
+		const answer = {
+			status: "answered",
+			questionId: id,
+			iri: `urn:nidra:question/${id}`,
+			sql: "SELECT secret",
+			rows: [{ a: 1 }],
+		};
+		const expected = [{ kind: "object", id, iri: `urn:nidra:question/${id}`, change: "created" }];
+		assert.deepEqual(toolResultTargets("nidra_ask", JSON.stringify(answer)), expected);
+		assert.deepEqual(
+			toolResultTargets("nidra_ask", {
+				content: [{ type: "text", text: JSON.stringify(answer) }],
+				structuredContent: answer,
+			}),
+			expected,
+		);
+		assert.deepEqual(toolResultTargets("nidra_question", JSON.stringify(answer)), [
+			{ kind: "object", id, iri: `urn:nidra:question/${id}` },
+		]);
+		assert.deepEqual(
+			toolResultTargets("nidra_certify", JSON.stringify({ ok: true, iri: `urn:nidra:certification/${id}` })),
+			[{ kind: "object", id, iri: `urn:nidra:certification/${id}`, change: "created" }],
+		);
+		assert.deepEqual(toolResultTargets("nidra_ask", JSON.stringify({ iri: "urn:elsewhere:x" })), []);
+		assert.ok(!JSON.stringify(toolResultTargets("nidra_ask", JSON.stringify(answer))).includes("SELECT"));
+	});
+
 	it("names nothing for a read, and nothing that is not id-shaped", () => {
 		assert.deepEqual(toolCallTargets("read_document", { documentId: "plan" }), []);
 		assert.deepEqual(toolCallTargets("sparql_query", { query: "SELECT * WHERE { ?s ?p ?o }" }), []);
