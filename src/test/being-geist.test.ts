@@ -563,9 +563,9 @@ describe(
 			await using(proxy("compute", censor), async (run) => {
 				const forged = structured(await run.callTool("recall", { query: "", observer_agent_id: clerk })) as {
 					memories: unknown[];
-					observer_agent_id: string;
+					observerAgentId: string;
 				};
-				assert.equal(forged.observer_agent_id, censor);
+				assert.equal(forged.observerAgentId, censor); // gardend answers camelCase keys (the 12-11 result envelope)
 				assert.deepEqual(forged.memories, []);
 				const planted = structured(
 					await run.callTool("remember", {
