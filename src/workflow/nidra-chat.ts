@@ -186,8 +186,8 @@ export function nidraChatHostFacts(
 	},
 ) {
 	const inference = resolveNidraInference(env);
-	const egress = resolveProviderEntry(inference.provider);
-	const keyEnv = egress?.credential.keyEnv ?? null;
+	const egress = resolveProviderEntry(inference.provider, env);
+	const keyEnv = egress?.credential.kind === "environment" ? egress.credential.keyEnv : null;
 	const identity = nidraAgentIdentity(home.ownerPrincipal, home.graphId);
 	return {
 		being: {

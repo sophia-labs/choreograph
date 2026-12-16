@@ -259,6 +259,7 @@ import {
 	loadApprovedGraphPlan,
 	parseGraphPlanRequest,
 	readGraphPlanHostContext,
+	resolveWorkflowInference,
 } from "./workflow/script-graph-plan.js";
 import {
 	buildHojaSwarmWorkflowInputs,
@@ -628,7 +629,7 @@ registerWorkflow({
 			plan,
 			digest,
 			runtimeBundle,
-			inference: resolveWorkspaceChatInference(),
+			inference: request.inference ?? resolveWorkflowInference(resolveWorkspaceChatInference()),
 			...(liveTools ? { liveTools } : {}),
 		});
 	},

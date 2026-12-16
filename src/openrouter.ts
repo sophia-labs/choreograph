@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { RawPriceOverride, RawPricing } from "./billing-rate-card.js";
 import { OpenRouterUsageTap, type UsageTapSession } from "./openrouter-usage-tap.js";
-import { isKnownProvider, PROVIDER_REGISTRY, resolveProviderEntry } from "./provider-registry.js";
+import { isKnownProvider, PROVIDER_REGISTRY, providerApiKey, resolveProviderEntry } from "./provider-registry.js";
 import type { ProxyAssistantMessageEvent } from "./wire-protocol.js";
 
 export interface OpenRouterOptions {
@@ -210,13 +210,19 @@ export async function* proxyLlmRequest(
 	const provider = providerOf(model);
 	assertOpenRouterApi(provider, model);
 
-	const entry = resolveProviderEntry(provider);
+	const entry = resolveProviderEntry(provider, env);
 	if (!entry) {
 		throw new Error(`Unsupported LLM provider: "${provider}" (known: ${Object.keys(PROVIDER_REGISTRY).join(", ")})`);
 	}
 
-	const apiKey = options.apiKey ?? env[entry.credential.keyEnv];
-	if (!apiKey) throw new Error(`${entry.credential.keyEnv} is required for non-mock ${provider} models`);
+	const apiKey = options.apiKey ?? providerApiKey(entry, env);
+	if (!apiKey) {
+		const names =
+			entry.credential.kind === "environment"
+				? [entry.credential.keyEnv, ...(entry.credential.fallbackKeyEnvs ?? [])].join(" or ")
+				: provider;
+		throw new Error(`${names} is required for non-mock ${provider} models`);
+	}
 
 	const { streamSimple } = await loadPiAiModule();
 	// OpenRouter attribution headers are provider-specific; only send them for openrouter.

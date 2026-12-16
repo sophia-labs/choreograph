@@ -33,6 +33,7 @@ import {
 	mintStandaloneAgentId,
 	STANDALONE_AGENT_IDENTITY_ALGORITHM,
 } from "../agent-subject/agent-ontology.js";
+import { isAgentLlmProvider, KNOWN_PROVIDERS, resolveAgentLlmProvider } from "../provider-default.js";
 import {
 	BEING_GEIST_WRITE_TOOLS,
 	beingGeistRef,
@@ -48,6 +49,7 @@ import {
 	GRAPH_PLAN_LIMITS,
 	GRAPH_PLAN_WORKFLOW_NAME,
 	GraphPlanError,
+	type GraphPlanInferenceV1,
 	type GraphPlanSourceV1,
 	type GraphPlanStepV1,
 	type GraphPlanV1,
@@ -61,7 +63,7 @@ import type { GraphWriter } from "./graph-writer.js";
 import type { WorkflowRunInputs } from "./harness.js";
 import { InvocationFault } from "./invocation.js";
 import type { RunRecord } from "./types.js";
-import { WORKSPACE_CHAT_RUNTIME_CONSTRAINTS, type WorkspaceChatInferenceV1 } from "./workspace-chat.js";
+import { WORKSPACE_CHAT_RUNTIME_CONSTRAINTS } from "./workspace-chat.js";
 
 export { GRAPH_PLAN_WORKFLOW_NAME };
 
@@ -241,6 +243,8 @@ export interface GraphPlanRequestV1 {
 	readonly definition: string;
 	readonly digest: string;
 	readonly inputs: Record<string, unknown>;
+	/** The model this run asks for (`inference: {provider, model}`); a plan's or a step's own still wins. */
+	readonly inference?: GraphPlanInferenceV1;
 }
 
 export function parseGraphPlanRequest(body: unknown): GraphPlanRequestV1 {
@@ -263,7 +267,46 @@ export function parseGraphPlanRequest(body: unknown): GraphPlanRequestV1 {
 		);
 	}
 	const inputs = isRecord(source.inputs) ? source.inputs : {};
-	return { definition, digest, inputs };
+	const inference = source.inference === undefined ? undefined : parseRunInference(source.inference);
+	return { definition, digest, inputs, ...(inference ? { inference } : {}) };
+}
+
+function parseRunInference(value: unknown): GraphPlanInferenceV1 {
+	const record = isRecord(value) ? value : {};
+	const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+	const model = typeof record.model === "string" ? record.model.trim() : "";
+	if (!isAgentLlmProvider(provider)) {
+		throw new InvocationFault(
+			"inference_provider_unsupported",
+			`inference.provider must be one of ${KNOWN_PROVIDERS.join(", ")}`,
+			400,
+		);
+	}
+	if (!model || model.length > 200 || /\s/.test(model)) {
+		throw new InvocationFault("inference_model_invalid", "inference.model must be a model id", 400);
+	}
+	return { provider, model };
+}
+
+/**
+ * The model a graph-plan run uses when neither it nor its plan names one: `WORKFLOW_PROVIDER` (else
+ * `AGENT_LLM_PROVIDER`) with `WORKFLOW_MODEL`, when `WORKFLOW_MODEL` is set; else the house chat voice, as before.
+ */
+export function resolveWorkflowInference(
+	houseDefault: GraphPlanInferenceV1,
+	env: NodeJS.ProcessEnv = process.env,
+): GraphPlanInferenceV1 {
+	const model = env.WORKFLOW_MODEL?.trim();
+	if (!model) return houseDefault;
+	const named = env.WORKFLOW_PROVIDER?.trim();
+	if (named && !isAgentLlmProvider(named)) {
+		throw new InvocationFault(
+			"inference_provider_unsupported",
+			`WORKFLOW_PROVIDER is "${named}"; use one of ${KNOWN_PROVIDERS.join(", ")}`,
+			503,
+		);
+	}
+	return { provider: named && isAgentLlmProvider(named) ? named : resolveAgentLlmProvider(env), model };
 }
 
 /** Read and compile the definition graph; refuse unless it compiles to exactly the approved digest. */
@@ -301,7 +344,8 @@ export function buildGraphPlanInputs(input: {
 	readonly plan: GraphPlanV1;
 	readonly digest: string;
 	readonly runtimeBundle: { readonly id: string; readonly digest: string };
-	readonly inference: WorkspaceChatInferenceV1;
+	/** The run's model (the run's request, else the host's default); a plan's or a step's own wins over it. */
+	readonly inference: GraphPlanInferenceV1;
 	readonly liveTools?: readonly string[];
 	readonly now?: number;
 }): WorkflowRunInputs {
@@ -335,7 +379,11 @@ export function buildGraphPlanInputs(input: {
 	};
 	validateResolvedAgentRuntimeBinding(runtime);
 
+	// Whose model a step runs on: its own, else its workflow's, else the run's (`input.inference`).
+	const inferenceFor = (step: GraphPlanStepV1): GraphPlanInferenceV1 =>
+		step.inference ?? plan.inference ?? input.inference;
 	const agentFor = (step: GraphPlanStepV1) => {
+		const stepInference = inferenceFor(step);
 		const registeredName = `${GRAPH_PLAN_WORKFLOW_NAME}:${ownerPrincipal}/${graphId}/${plan.name}/${step.id}`;
 		const agentId = mintStandaloneAgentId({ name: registeredName });
 		const agentUri = mintAgentUri(agentId);
@@ -375,8 +423,8 @@ export function buildGraphPlanInputs(input: {
 		validateAgentOntologyBinding(ontology);
 		return {
 			agentId,
-			provider: input.inference.provider,
-			model: input.inference.model,
+			provider: stepInference.provider,
+			model: stepInference.model,
 			systemPrompt,
 			includeTools: tools,
 			// A write session only when the cell serves the being a Geist write; the mode admits no other write.
@@ -405,8 +453,8 @@ export function buildGraphPlanInputs(input: {
 	return {
 		config: {
 			graphId,
-			provider: input.inference.provider,
-			model: input.inference.model,
+			provider: (plan.inference ?? input.inference).provider,
+			model: (plan.inference ?? input.inference).model,
 			toolMode: "dynamic",
 			includeTools: tools,
 			strictToolManifest: false,

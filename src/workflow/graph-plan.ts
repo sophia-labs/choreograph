@@ -10,7 +10,8 @@
  *      wf:instructions "…" ; wf:mode "once" | "perItem" ; wf:over ?collection ;
  *      wf:consumes ?collection ; wf:produces ?collection ; wf:itemSchema "{json schema of one item}" ;
  *      wf:checks ?collection ; wf:reads ?source ;
- *      wf:itemClass <class IRI> ; wf:itemVocab "<vocab>@<version>" .
+ *      wf:itemClass <class IRI> ; wf:itemVocab "<vocab>@<version>" ;
+ *      wf:inferenceProvider "llamacpp" ; wf:inferenceModel "qwen3.8-27b" .
  *   ?source a wf:Source ; wf:label "Chapter I" ; wf:documentId "doc-…" ; wf:fromBlock "block-…" ; wf:toBlock "block-…" .
  *   ?dest a wf:Destination ; wf:label "The book's margin" ; wf:kind "margin" ; wf:receives ?collection ;
  *      wf:documentId "doc-…" .
@@ -33,11 +34,18 @@
  * its version, so the digest pins the version and a new one needs a new approval. A step without a class compiles as
  * it did.
  *
+ * Inference (2026-12-16, Vera: "model per step"): a workflow or a step may name the model it runs on with
+ * `wf:inferenceProvider` and `wf:inferenceModel`, always as a pair, the provider one the host's egress registry knows.
+ * A step's pair wins over its workflow's, which wins over the run's and then the host's default. The pair is compiled
+ * into the plan, so the digest pins it and a change of model needs a new approval. A plan without it compiles as it
+ * did.
+ *
  * Everything here is pure: the host reads the triples (`definitionQuery`), compiles them, and pins
  * the compiled plan's digest. What runs is exactly what was digested.
  */
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@sophia-labs/canonical-json";
+import { type AgentLlmProvider, isAgentLlmProvider, KNOWN_PROVIDERS } from "../provider-default.js";
 import { isSparqlTerm, type SparqlTerm, sparqlSolutions } from "../sparql-results.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,6 +97,14 @@ export interface GraphPlanStepV1 {
 	readonly itemClass?: string;
 	/** The class's vocabulary at the version composing pinned, `<vocab>@<version>` (`wf:itemVocab`). */
 	readonly itemVocab?: string;
+	/** The model this step runs on (`wf:inferenceProvider` + `wf:inferenceModel`); absent: the workflow's. */
+	readonly inference?: GraphPlanInferenceV1;
+}
+
+/** A model, named by the provider the host's egress routes it through and that provider's model id. */
+export interface GraphPlanInferenceV1 {
+	readonly provider: AgentLlmProvider;
+	readonly model: string;
 }
 
 /** What a workflow reads: a document of this workspace, or a run of its blocks. */
@@ -130,11 +146,15 @@ export interface GraphPlanV1 {
 	readonly sources?: readonly GraphPlanSourceV1[];
 	/** Sorted by IRI; absent when there are none. */
 	readonly destinations?: readonly GraphPlanDestinationV1[];
+	/** The model every step without its own runs on; absent: the run's, then the host's default. */
+	readonly inference?: GraphPlanInferenceV1;
 }
 
 const DOCUMENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const BLOCK_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ITEM_VOCAB = /^[^\s@]{1,128}@[^\s@]{1,64}$/;
+/** A model id as a provider spells it: `qwen3.8-27b`, `claude-opus-5-5`, `google/gemini-2.5-flash`. */
+const INFERENCE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 
 export class GraphPlanError extends Error {
 	constructor(readonly problems: readonly string[]) {
@@ -233,6 +253,28 @@ export function compileGraphPlan(triples: readonly Triple[]): GraphPlanV1 {
 			.map((t) => t.o.value)
 			.sort();
 
+	// A model, named on a workflow or a step: both halves or neither, a provider the egress knows, a plain model id.
+	const inferenceOf = (s: string): GraphPlanInferenceV1 | undefined => {
+		const provider = literal(s, `${WF}inferenceProvider`, "wf:inferenceProvider", false);
+		const model = literal(s, `${WF}inferenceModel`, "wf:inferenceModel", false);
+		if (provider === undefined && model === undefined) return undefined;
+		if (provider === undefined || model === undefined) {
+			problems.push(
+				`${short(s)} names ${provider === undefined ? "a model but no provider" : "a provider but no model"}; give wf:inferenceProvider and wf:inferenceModel together`,
+			);
+			return undefined;
+		}
+		if (!isAgentLlmProvider(provider)) {
+			problems.push(`${short(s)}'s wf:inferenceProvider is "${provider}"; use one of ${KNOWN_PROVIDERS.join(", ")}`);
+			return undefined;
+		}
+		if (!INFERENCE_MODEL.test(model)) {
+			problems.push(`${short(s)}'s wf:inferenceModel "${model}" is not a model id`);
+			return undefined;
+		}
+		return { provider, model };
+	};
+
 	const workflows = typed("Workflow");
 	if (workflows.length !== 1) {
 		problems.push(`a definition holds exactly one wf:Workflow; this one holds ${workflows.length}`);
@@ -240,6 +282,7 @@ export function compileGraphPlan(triples: readonly Triple[]): GraphPlanV1 {
 	}
 	const workflow = workflows[0];
 	const name = literal(workflow, `${WF}name`, "wf:name", true) ?? "";
+	const workflowInference = inferenceOf(workflow);
 	const title = literal(workflow, DCT_TITLE, "dcterms:title", false) ?? name;
 
 	const phaseIris = typed("Phase").filter((p) => iris(p, `${WF}partOfWorkflow`).includes(workflow));
@@ -306,6 +349,7 @@ export function compileGraphPlan(triples: readonly Triple[]): GraphPlanV1 {
 		if (itemVocab !== undefined && !ITEM_VOCAB.test(itemVocab))
 			problems.push(`${short(s)}'s wf:itemVocab is "${itemVocab}"; write it as <vocab>@<version>`);
 		const has = (p: string) => (bySubject.get(s) ?? []).some((t) => t.p === p);
+		const inference = inferenceOf(s);
 		if (has(`${WF}itemClass`) && !has(`${WF}itemVocab`))
 			problems.push(
 				`${short(s)} names a class (wf:itemClass) but not the vocabulary version that pins it (wf:itemVocab)`,
@@ -332,6 +376,7 @@ export function compileGraphPlan(triples: readonly Triple[]): GraphPlanV1 {
 			...(reads.length > 0 ? { reads } : {}),
 			...(itemClass ? { itemClass } : {}),
 			...(itemVocab ? { itemVocab } : {}),
+			...(inference ? { inference } : {}),
 			phase: phase ?? "",
 		};
 	});
@@ -420,6 +465,7 @@ export function compileGraphPlan(triples: readonly Triple[]): GraphPlanV1 {
 		})),
 		...(sources.length > 0 ? { sources } : {}),
 		...(destinations.length > 0 ? { destinations } : {}),
+		...(workflowInference ? { inference: workflowInference } : {}),
 	};
 }
 
