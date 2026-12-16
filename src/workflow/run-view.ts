@@ -122,6 +122,7 @@ export interface RunViewV1 {
 }
 
 interface Sitting {
+	sandboxId: string;
 	stepKey: string;
 	state: "queued" | "running" | "done" | "failed";
 	queuedAt: number;
@@ -145,6 +146,13 @@ interface StepAcc {
 
 const TERMINAL_RUN = new Set(["completed", "failed", "stopped", "cancelled", "error", "timeout"]);
 
+interface Fold {
+	outline: RunOutlineV1 | null;
+	steps: Map<string, StepAcc>;
+	phaseTitles: Map<number, string>;
+	seq: number;
+}
+
 /** Fold a run's journal into its view. */
 export function runView(
 	header: RunHeaderLike,
@@ -153,6 +161,11 @@ export function runView(
 ): RunViewV1 {
 	const latestItems = options.latestItems ?? 5;
 	const now = options.now ?? Date.now();
+	const { outline, steps, phaseTitles, seq } = foldRun(events);
+	return assembleView(header, outline, steps, phaseTitles, seq, latestItems, now);
+}
+
+function foldRun(events: readonly RunEventLike[]): Fold {
 	let outline: RunOutlineV1 | null = null;
 	const steps = new Map<string, StepAcc>();
 	const byAgent = new Map<string, string>();
@@ -204,6 +217,7 @@ export function runView(
 					phase: typeof event.phase_index === "number" ? event.phase_index : null,
 				}));
 				const sitting: Sitting = {
+					sandboxId: event.sandbox_id,
 					stepKey: key,
 					state: "queued",
 					queuedAt: event.ts,
@@ -255,6 +269,18 @@ export function runView(
 		}
 	}
 
+	return { outline, steps, phaseTitles, seq };
+}
+
+function assembleView(
+	header: RunHeaderLike,
+	outline: RunOutlineV1 | null,
+	steps: Map<string, StepAcc>,
+	phaseTitles: Map<number, string>,
+	seq: number,
+	latestItems: number,
+	now: number,
+): RunViewV1 {
 	const runEnded = TERMINAL_RUN.has(header.status);
 	const viewSteps: RunViewStep[] = [...steps.values()]
 		.sort((a, b) => (a.phase ?? 0) - (b.phase ?? 0) || order(outline, a) - order(outline, b))
@@ -288,6 +314,55 @@ export function runView(
 		})),
 		steps: viewSteps,
 		seq,
+	};
+}
+
+export const RUN_RESULTS_SCHEMA = "sophia.run-results.v1" as const;
+
+/** Everything a run's sittings handed back, by step, oldest first, each item with the sitting and model that made it. */
+export interface RunResultsV1 {
+	readonly schema: typeof RUN_RESULTS_SCHEMA;
+	readonly run: RunViewV1["run"];
+	readonly steps: readonly {
+		readonly key: string;
+		readonly id: string | null;
+		readonly label: string;
+		/** The collection the step fills (a plan step's `produces`), when it has one. */
+		readonly produces: string | null;
+		readonly model: RunViewStep["model"];
+		readonly items: readonly {
+			readonly item: unknown;
+			readonly sitting: string;
+			readonly model: string | null;
+			readonly at: number;
+		}[];
+	}[];
+	readonly total: number;
+}
+
+/** A run's results: every item, from the journal, as the run graph has them at the run's end, but readable while it runs. */
+export function runResults(header: RunHeaderLike, events: readonly RunEventLike[]): RunResultsV1 {
+	const fold = foldRun(events);
+	const view = assembleView(header, fold.outline, fold.steps, fold.phaseTitles, fold.seq, 0, Date.now());
+	const steps = view.steps.map((v) => {
+		const acc = fold.steps.get(v.key);
+		const items = (acc?.sittings ?? [])
+			.flatMap((s) => s.items.map((i) => ({ item: i.item, sitting: s.sandboxId, model: s.model, at: i.at })))
+			.sort((a, b) => a.at - b.at);
+		return {
+			key: v.key,
+			id: v.id,
+			label: v.label,
+			produces: acc?.outline?.produces ?? null,
+			model: v.model,
+			items,
+		};
+	});
+	return {
+		schema: RUN_RESULTS_SCHEMA,
+		run: view.run,
+		steps,
+		total: steps.reduce((n, s) => n + s.items.length, 0),
 	};
 }
 

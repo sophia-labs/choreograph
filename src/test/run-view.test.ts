@@ -206,3 +206,17 @@ describe("the run view (2026-12-16)", () => {
 		assert.equal(toolSummary("get_workspace", {}), "get workspace");
 	});
 });
+
+describe("a run's results (2026-12-16)", () => {
+	it("gives every item, oldest first, with the sitting and model that made it", async () => {
+		const { runResults } = await import("../workflow/run-view.js");
+		const fixture = JSON.parse(
+			readFileSync(new URL("./fixtures/run-view-qwen-2026-12-16.json", import.meta.url), "utf8"),
+		) as { header: RunHeaderLike; events: RunEventLike[] };
+		const results = runResults(fixture.header, fixture.events);
+		assert.equal(results.total, 4);
+		assert.equal(results.steps[0]?.items.length, 4);
+		assert.equal(results.steps[0]?.items[0]?.model, "qwen3.8-27b");
+		assert.ok(results.steps[0]?.items[0]?.sitting);
+	});
+});

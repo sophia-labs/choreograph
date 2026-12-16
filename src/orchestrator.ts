@@ -223,7 +223,7 @@ import {
 import { listRunsProjected } from "./workflow/run-endpoints.js";
 import { stopTestimony, stopWorkflowRun } from "./workflow/run-stop.js";
 import { projectJournalEvent, RunTelemetryEmitter, type TelemetryEvent } from "./workflow/run-telemetry.js";
-import { changedSteps, type RunViewV1, runView } from "./workflow/run-view.js";
+import { changedSteps, type RunViewV1, runResults, runView } from "./workflow/run-view.js";
 import {
 	parseMaybeJson,
 	projectAgentSession,
@@ -2586,6 +2586,22 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		}
 
 		sendJson(response, 200, { header, events });
+		return;
+	}
+
+	// GET /api/workflows/runs/:runId/results — every item the run's sittings handed back, by step, with the sitting
+	// and model that made each (run-view.ts runResults). Readable while the run is going.
+	const runResultsMatch = pathname.match(/^\/api\/workflows\/runs\/([^/]+)\/results$/);
+	if (method === "GET" && runResultsMatch) {
+		span?.updateName("GET /api/workflows/runs/:runId/results");
+		const ownerUserId = await requireAuthenticatedOwnerOrToken(request, response, url);
+		if (!ownerUserId) return;
+		const { header, events } = await ctx.journal.readRun(decodeURIComponent(runResultsMatch[1]));
+		if (!header) {
+			sendJson(response, 404, { error: "Run not found" });
+			return;
+		}
+		sendJson(response, 200, runResults(header, events));
 		return;
 	}
 
