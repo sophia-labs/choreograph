@@ -14,6 +14,7 @@
  * label). An agent that never handed back an answer that fit is recorded too (`wf:Unfit`, with the runtime's words),
  * so nothing a step was given disappears without a trace.
  */
+
 import { agentModeRef } from "../agent-runtime/agent-mode.js";
 import { createMeaningfulObjectRef } from "../agent-runtime/meaningful-object.js";
 import {
@@ -62,6 +63,7 @@ import {
 import type { GraphWriter } from "./graph-writer.js";
 import type { WorkflowRunInputs } from "./harness.js";
 import { InvocationFault } from "./invocation.js";
+import { RUN_OUTLINE_SCHEMA, type RunOutlineV1 } from "./run-view.js";
 import type { RunRecord } from "./types.js";
 import { WORKSPACE_CHAT_RUNTIME_CONSTRAINTS } from "./workspace-chat.js";
 
@@ -459,6 +461,28 @@ export function buildGraphPlanInputs(input: {
 		plan.phases.flatMap((phase) => phase.steps.map((step) => [step.iri, inferenceFor(step)] as const)),
 	);
 	const first = runnable.phases[0]?.steps[0]?.agent;
+	// What the run is meant to do, for its view (run-view.ts): written into run_started, so the journal alone draws it.
+	const runOutline: RunOutlineV1 = {
+		schema: RUN_OUTLINE_SCHEMA,
+		workflow: plan.workflow,
+		title: plan.title,
+		digest: input.digest,
+		...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
+		phases: runnable.phases.map((phase, i) => ({
+			index: i + 1,
+			title: phase.title,
+			steps: phase.steps.map((step) => ({
+				iri: step.iri,
+				id: step.id,
+				label: step.label,
+				mode: step.mode,
+				...(step.produces ? { produces: step.produces } : {}),
+				...(step.checks ? { checks: step.checks } : {}),
+				model: inferenceFor(step),
+				agentId: step.agent.agentId,
+			})),
+		})),
+	};
 	return {
 		config: {
 			graphId,
@@ -487,6 +511,7 @@ export function buildGraphPlanInputs(input: {
 				stepInference,
 				...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
 			},
+			runOutline,
 		},
 	};
 }

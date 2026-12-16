@@ -223,6 +223,7 @@ import {
 import { listRunsProjected } from "./workflow/run-endpoints.js";
 import { stopTestimony, stopWorkflowRun } from "./workflow/run-stop.js";
 import { projectJournalEvent, RunTelemetryEmitter, type TelemetryEvent } from "./workflow/run-telemetry.js";
+import { changedSteps, type RunViewV1, runView } from "./workflow/run-view.js";
 import {
 	parseMaybeJson,
 	projectAgentSession,
@@ -2588,6 +2589,103 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		return;
 	}
 
+	// GET /api/workflows/runs/:runId/view — the run's view (run-view.ts): one picture of the run, folded from its
+	// journal, that every surface reads instead of raw events (design-sophia-runs §1, 2026-12-16).
+	//   JSON (default): the view now. With `?since=<seq>&wait=<ms>` (≤ 60 s), waits until the run has an event past
+	//     `since`, or the wait ends, then answers: the long poll behind gardend's run_follow.
+	//   Accept: text/event-stream: `view` (the whole view) at once, then `steps` (the run, totals, phases and only the
+	//     steps that changed, with the new seq) as the run moves, batched at most four times a second; `end` and close
+	//     when the run ends. Reconnecting starts again from a whole view.
+	const runViewMatch = pathname.match(/^\/api\/workflows\/runs\/([^/]+)\/view$/);
+	if (method === "GET" && runViewMatch) {
+		span?.updateName("GET /api/workflows/runs/:runId/view");
+		const runId = decodeURIComponent(runViewMatch[1]);
+		const ownerUserId = await requireAuthenticatedOwnerOrToken(request, response, url);
+		if (!ownerUserId) return;
+		const read = async () => {
+			const { header, events } = await ctx.journal.readRun(runId);
+			return header ? runView(header, events) : null;
+		};
+		const first = await read();
+		if (!first) {
+			sendJson(response, 404, { error: "Run not found" });
+			return;
+		}
+		const isLive = (view: RunViewV1) => view.run.status === "running" || view.run.status === "stopping";
+		if (request.headers.accept?.includes("text/event-stream")) {
+			response.setTimeout(0);
+			response.writeHead(200, {
+				"content-type": "text/event-stream",
+				"cache-control": "no-cache, no-transform",
+				connection: "keep-alive",
+				"x-accel-buffering": "no",
+			});
+			const send = (event: string, data: unknown) =>
+				response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+			send("view", first);
+			if (!isLive(first)) {
+				send("end", { status: first.run.status });
+				response.end();
+				return;
+			}
+			let last = first;
+			let closed = false;
+			let timer: NodeJS.Timeout | undefined;
+			const heartbeat = setInterval(() => {
+				if (!closed) response.write(":keepalive\n\n");
+			}, 15_000);
+			const close = () => {
+				if (closed) return;
+				closed = true;
+				clearInterval(heartbeat);
+				if (timer) clearTimeout(timer);
+				unsubscribe();
+				response.end();
+			};
+			const flush = async () => {
+				timer = undefined;
+				if (closed) return;
+				const next = await read().catch(() => null);
+				if (!next || closed) return;
+				const steps = changedSteps(last, next);
+				if (steps.length || next.run.status !== last.run.status || next.seq !== last.seq) {
+					send("steps", { seq: next.seq, run: next.run, totals: next.totals, phases: next.phases, steps });
+				}
+				last = next;
+				if (!isLive(next)) {
+					send("end", { status: next.run.status });
+					close();
+				}
+			};
+			const unsubscribe = ctx.telemetry.subscribe((te) => {
+				if (closed || te.resultRef !== runId || timer) return;
+				timer = setTimeout(() => void flush(), 250);
+			});
+			request.on("close", close);
+			return;
+		}
+		const since = Number.parseInt(url.searchParams.get("since") ?? "", 10);
+		const waitMs = Math.min(60_000, Math.max(0, Number.parseInt(url.searchParams.get("wait") ?? "0", 10) || 0));
+		if (!Number.isFinite(since) || waitMs === 0 || first.seq > since || !isLive(first)) {
+			sendJson(response, 200, first);
+			return;
+		}
+		await new Promise<void>((resolve) => {
+			const done = () => {
+				clearTimeout(timeout);
+				unsubscribe();
+				resolve();
+			};
+			const timeout = setTimeout(done, waitMs);
+			const unsubscribe = ctx.telemetry.subscribe((te) => {
+				if (te.resultRef === runId && te.seq > since) setTimeout(done, 250);
+			});
+			request.on("close", done);
+		});
+		sendJson(response, 200, (await read()) ?? first);
+		return;
+	}
+
 	// GET /api/workflows/runs/:runId/events — Contract A live-tail SSE stream +
 	// poll-since-seq JSON fallback. Transport selected by Accept header:
 	//   Accept: text/event-stream → SSE primary (replay from journal then tail live)
@@ -4336,7 +4434,14 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 					type: "run_started",
 					ts: startedAt,
 					// Whether this run's records may ever be filed (`records-lane.ts`): decided now, never later.
-					payload: { workflowName: entry.compiled.meta.name, recordsLane: runRecordsStamp },
+					payload: {
+						workflowName: entry.compiled.meta.name,
+						recordsLane: runRecordsStamp,
+						// A graph plan's outline (run-view.ts): steps, models, beings. The run's view is drawn from the journal alone.
+						...(isRecord(inputs.hostContext) && isRecord(inputs.hostContext.runOutline)
+							? { plan: inputs.hostContext.runOutline }
+							: {}),
+					},
 				});
 			} catch (err) {
 				console.error(`[workflow] journal createRun failed for ${runId}: ${String(err)}`);
