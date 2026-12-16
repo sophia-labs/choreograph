@@ -346,6 +346,11 @@ export function buildGraphPlanInputs(input: {
 	readonly runtimeBundle: { readonly id: string; readonly digest: string };
 	/** The run's model (the run's request, else the host's default); a plan's or a step's own wins over it. */
 	readonly inference: GraphPlanInferenceV1;
+	/**
+	 * Who started the run, and so approved the plan: whoever holds its current digest has approved it (Vera,
+	 * 2026-12-16), a person at the pane's Run pill or an agent alike. The run record names them.
+	 */
+	readonly approvedBy?: string;
 	readonly liveTools?: readonly string[];
 	readonly now?: number;
 }): WorkflowRunInputs {
@@ -449,6 +454,10 @@ export function buildGraphPlanInputs(input: {
 	const castAgents = Object.fromEntries(
 		runnable.phases.flatMap((phase) => phase.steps.map((step) => [step.iri, step.agent.agentId] as const)),
 	);
+	// The model each step ran on, by step IRI: what the run record names beside the being.
+	const stepInference = Object.fromEntries(
+		plan.phases.flatMap((phase) => phase.steps.map((step) => [step.iri, inferenceFor(step)] as const)),
+	);
 	const first = runnable.phases[0]?.steps[0]?.agent;
 	return {
 		config: {
@@ -475,6 +484,8 @@ export function buildGraphPlanInputs(input: {
 				workflow: plan.workflow,
 				name: plan.name,
 				castAgents,
+				stepInference,
+				...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
 			},
 		},
 	};
@@ -582,6 +593,38 @@ interface GraphPlanRunTestimony {
 	readonly output: unknown;
 	/** The being the host cast for each step, by step IRI (`buildGraphPlanInputs`'s host context). */
 	readonly castAgents?: Readonly<Record<string, string>>;
+	/** The model each step ran on, by step IRI (host context). */
+	readonly stepInference?: Readonly<Record<string, GraphPlanInferenceV1>>;
+	/** What each step's sittings spent, by step IRI, summed from the run's nodes (host facts). */
+	readonly stepUsage?: Readonly<Record<string, GraphPlanStepUsage>>;
+	/** The run's total tokens. */
+	readonly totalTokens?: number;
+	/** Who started the run with the plan's digest, and so approved it (host context). */
+	readonly approvedBy?: string;
+}
+
+export interface GraphPlanStepUsage {
+	readonly sittings: number;
+	readonly tokens: number;
+	readonly toolCalls: number;
+}
+
+/** Sum a run's nodes into their steps, through the being each step was cast as (one being per step). */
+export function graphPlanStepUsage(
+	agents: readonly { readonly agentId?: string; readonly tokens: number; readonly toolCalls: number }[],
+	castAgents: Readonly<Record<string, string>>,
+): Record<string, GraphPlanStepUsage> {
+	const stepOf = new Map(Object.entries(castAgents).map(([step, agentId]) => [agentId, step] as const));
+	const usage: Record<string, { sittings: number; tokens: number; toolCalls: number }> = {};
+	for (const node of agents) {
+		const step = node.agentId ? stepOf.get(node.agentId) : undefined;
+		if (!step) continue;
+		const u = (usage[step] ??= { sittings: 0, tokens: 0, toolCalls: 0 });
+		u.sittings += 1;
+		u.tokens += Number(node.tokens) || 0;
+		u.toolCalls += Number(node.toolCalls) || 0;
+	}
+	return usage;
 }
 
 /** The run's testimony as a SPARQL update into its own named graph (for a cell that grants `sparql_update`). */
@@ -606,7 +649,7 @@ function graphPlanRunTriples(input: GraphPlanRunTestimony): { runGraph: string; 
 	const run = `<${runGraph}#run>`;
 	const out = isRecord(input.output) ? input.output : {};
 	const triples: string[] = [
-		`${run} a wf:GraphPlanRun ; wf:runId ${lit(input.runId)} ; wf:status ${lit(input.status)} ; wf:definition <${input.definition}> ; wf:definitionDigest ${lit(input.digest)} ; wf:workflow <${input.workflow}> .`,
+		`${run} a wf:GraphPlanRun ; wf:runId ${lit(input.runId)} ; wf:status ${lit(input.status)} ; wf:definition <${input.definition}> ; wf:definitionDigest ${lit(input.digest)} ; wf:workflow <${input.workflow}>${input.approvedBy ? ` ; wf:approvedBy ${lit(input.approvedBy)}` : ""}${input.totalTokens !== undefined ? ` ; wf:tokens ${Math.max(0, Math.trunc(input.totalTokens))}` : ""} .`,
 	];
 	const collections = isRecord(out.collections) ? out.collections : {};
 	const sittings = isRecord(out.sittings) ? out.sittings : {};
@@ -646,8 +689,14 @@ function graphPlanRunTriples(input: GraphPlanRunTestimony): { runGraph: string; 
 		if (typeof rec.step !== "string") return;
 		const agentId = input.castAgents?.[rec.step];
 		const cast = agentId && CANONICAL_AGENT_ID.test(agentId) ? ` ; wf:castAgent <${mintAgentUri(agentId)}>` : "";
+		const inference = input.stepInference?.[rec.step];
+		const model = inference
+			? ` ; wf:inferenceProvider ${lit(inference.provider)} ; wf:inferenceModel ${lit(inference.model)}`
+			: "";
+		const usage = input.stepUsage?.[rec.step];
+		const spent = usage ? ` ; wf:tokens ${usage.tokens} ; wf:toolCalls ${usage.toolCalls}` : "";
 		triples.push(
-			`<${runGraph}#step-${i + 1}> a wf:StepRun ; wf:partOfRun ${run} ; wf:step <${rec.step}> ; wf:runs ${Number(rec.runs) || 0} ; wf:produced ${Number(rec.produced) || 0}${rec.refused !== undefined ? ` ; wf:refused ${Number(rec.refused) || 0}` : ""}${cast} .`,
+			`<${runGraph}#step-${i + 1}> a wf:StepRun ; wf:partOfRun ${run} ; wf:step <${rec.step}> ; wf:runs ${Number(rec.runs) || 0} ; wf:produced ${Number(rec.produced) || 0}${rec.refused !== undefined ? ` ; wf:refused ${Number(rec.refused) || 0}` : ""}${cast}${model}${spent} .`,
 		);
 	});
 	return { runGraph, triples };
@@ -673,6 +722,14 @@ export async function finalizeGraphPlanRun(
 				Object.entries(host.castAgents).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
 			)
 		: {};
+	const stepInference = isRecord(host.stepInference)
+		? Object.fromEntries(
+				Object.entries(host.stepInference).filter(
+					(entry): entry is [string, GraphPlanInferenceV1] =>
+						isRecord(entry[1]) && typeof entry[1].provider === "string" && typeof entry[1].model === "string",
+				),
+			)
+		: {};
 	const testimony: GraphPlanRunTestimony = {
 		runId: run.runId,
 		status: String(run.status),
@@ -681,6 +738,10 @@ export async function finalizeGraphPlanRun(
 		workflow: host.workflow,
 		output: run.output,
 		castAgents,
+		stepInference,
+		stepUsage: graphPlanStepUsage(run.agents ?? [], castAgents),
+		totalTokens: run.totalTokens,
+		...(typeof host.approvedBy === "string" ? { approvedBy: host.approvedBy } : {}),
 	};
 	// gardend's own tool first: it needs only document-write scope, which a self-hosted Compute holds. A cell without
 	// the tool (older than 2026-10-20) still takes the update, when this host may make one.

@@ -26,8 +26,10 @@ import {
 } from "../workflow/graph-plan.js";
 import {
 	buildGraphPlanInputs,
+	graphPlanStepUsage,
 	parseGraphPlanRequest,
 	resolveWorkflowInference,
+	serializeGraphPlanRunTurtle,
 } from "../workflow/script-graph-plan.js";
 
 const FIXTURE = JSON.parse(
@@ -222,5 +224,58 @@ describe("egress registry: local providers and Anthropic", () => {
 		assert.equal(cost.totalCostMicroUsd, 0);
 		assert.equal(cost.pricedDefault, false);
 		assert.equal(cost.modelPriced, "llamacpp/qwen3.8-27b");
+	});
+});
+
+describe("the run record names each step's model, what it spent, and who approved the run (2026-12-16)", () => {
+	const wf = "urn:sophia:wf:doc-x";
+	const step = `${wf}#reader`;
+	const castAgents = { [step]: "agent-0123456789abcdef" };
+
+	it("sums a run's nodes into their steps through the being each step was cast as", () => {
+		const usage = graphPlanStepUsage(
+			[
+				{ agentId: "agent-0123456789abcdef", tokens: 100, toolCalls: 3 },
+				{ agentId: "agent-0123456789abcdef", tokens: 50, toolCalls: 1 },
+				{ agentId: "agent-ffffffffffffffff", tokens: 999, toolCalls: 9 },
+				{ tokens: 7, toolCalls: 7 },
+			],
+			castAgents,
+		);
+		assert.deepEqual(usage, { [step]: { sittings: 2, tokens: 150, toolCalls: 4 } });
+	});
+
+	it("writes them as triples on the run and its step runs", () => {
+		const turtle = serializeGraphPlanRunTurtle({
+			runId: "wfr-1",
+			status: "completed",
+			definition: `${wf}:draft`,
+			digest: "sha256:abc",
+			workflow: wf,
+			output: { steps: [{ step, runs: 2, produced: 5 }] },
+			castAgents,
+			stepInference: { [step]: { provider: "llamacpp", model: "inkling-2-mini" } },
+			stepUsage: { [step]: { sittings: 2, tokens: 150, toolCalls: 4 } },
+			totalTokens: 150,
+			approvedBy: "user:vera",
+		});
+		assert.match(turtle, /wf:approvedBy "user:vera"/);
+		assert.match(turtle, /a wf:GraphPlanRun [^\n]* wf:tokens 150 \./);
+		assert.match(
+			turtle,
+			/a wf:StepRun [^\n]*wf:inferenceProvider "llamacpp" ; wf:inferenceModel "inkling-2-mini" ; wf:tokens 150 ; wf:toolCalls 4 \./,
+		);
+	});
+
+	it("writes no more than before when the host knows none of it", () => {
+		const turtle = serializeGraphPlanRunTurtle({
+			runId: "wfr-1",
+			status: "completed",
+			definition: `${wf}:draft`,
+			digest: "sha256:abc",
+			workflow: wf,
+			output: { steps: [{ step, runs: 1, produced: 1 }] },
+		});
+		assert.doesNotMatch(turtle, /approvedBy|inferenceModel|wf:tokens|toolCalls/);
 	});
 });

@@ -164,6 +164,7 @@ import {
 import { commitDomainSourceTurn } from "./workflow/domain-source-turn.js";
 import { buildIngestRequest, postEmporiumIngest, resolveEmporiumIngestBaseUrl } from "./workflow/emporium-ingest.js";
 import { startHostedGitHubEffectWorkerFromEnv } from "./workflow/github-effect-hosted.js";
+import { compileGraphPlan, GraphPlanError, graphPlanDigest, triplesFromSparqlResult } from "./workflow/graph-plan.js";
 import type { GraphWriter } from "./workflow/graph-writer.js";
 import { makeHostedGraphWriter, readOnlyGraphWriter } from "./workflow/graph-writer.js";
 import { compileWorkflow, runWorkflow } from "./workflow/harness.js";
@@ -630,6 +631,7 @@ registerWorkflow({
 			digest,
 			runtimeBundle,
 			inference: request.inference ?? resolveWorkflowInference(resolveWorkspaceChatInference()),
+			approvedBy: ctx.actorRef,
 			...(liveTools ? { liveTools } : {}),
 		});
 	},
@@ -3571,6 +3573,27 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			events: events.map(projectAgentSessionEvent),
 			budget: projectAgentSessionBudget(await ctx.runtime.readAgentSessionBudgetSnapshot(sessionId)),
 		});
+		return;
+	}
+
+	// POST /api/graph-plans/compile — compile a graph-plan-v1 definition the caller sends as its triples (the W3C
+	// SPARQL JSON of `SELECT ?s ?p ?o` over the definition graph) and answer the plan and the digest a run of it must
+	// name, or its problems. Pure: no graph is read, so a caller (gardend's workflow_plan_read) learns the digest from
+	// the one compiler of record. A run still re-reads its definition and refuses any other digest.
+	if (method === "POST" && pathname === "/api/graph-plans/compile") {
+		const ownerUserId = await requireAuthenticatedOwner(request, response);
+		if (!ownerUserId) return;
+		const body = (await readJsonBody(request)) as { sparql?: unknown };
+		try {
+			const plan = compileGraphPlan(triplesFromSparqlResult(body?.sparql));
+			sendJson(response, 200, { conforms: true, digest: graphPlanDigest(plan), plan });
+		} catch (error) {
+			if (error instanceof GraphPlanError) {
+				sendJson(response, 200, { conforms: false, problems: error.problems });
+				return;
+			}
+			throw error;
+		}
 		return;
 	}
 
