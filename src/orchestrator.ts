@@ -2634,10 +2634,16 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			const heartbeat = setInterval(() => {
 				if (!closed) response.write(":keepalive\n\n");
 			}, 15_000);
+			// The telemetry bus carries only top-level events (a node queued or done, a phase, the run's end), not a
+			// sitting's tool calls: so look at the journal once a second too, and a running step's activity line moves.
+			const tick = setInterval(() => {
+				if (!closed && !timer) timer = setTimeout(() => void flush(), 0);
+			}, 1000);
 			const close = () => {
 				if (closed) return;
 				closed = true;
 				clearInterval(heartbeat);
+				clearInterval(tick);
 				if (timer) clearTimeout(timer);
 				unsubscribe();
 				response.end();
@@ -2672,14 +2678,24 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		}
 		await new Promise<void>((resolve) => {
 			const done = () => {
+				if (finished) return;
+				finished = true;
 				clearTimeout(timeout);
+				clearInterval(tick);
 				unsubscribe();
 				resolve();
 			};
+			let finished = false;
 			const timeout = setTimeout(done, waitMs);
 			const unsubscribe = ctx.telemetry.subscribe((te) => {
 				if (te.resultRef === runId && te.seq > since) setTimeout(done, 250);
 			});
+			// Tool calls never reach the telemetry bus: look at the journal once a second too.
+			const tick = setInterval(() => {
+				void ctx.journal.listEventsSince(runId, since + 1).then((events) => {
+					if (events.length && !finished) done();
+				});
+			}, 1000);
 			request.on("close", done);
 		});
 		sendJson(response, 200, (await read()) ?? first);
