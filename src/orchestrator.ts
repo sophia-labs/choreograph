@@ -2692,6 +2692,8 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			sendJson(response, 200, first);
 			return;
 		}
+		// The server answers any request still open at 30 s with a 408; a wait may last 60 s, so it sets its own limit.
+		response.setTimeout(waitMs + 5_000);
 		await new Promise<void>((resolve) => {
 			const done = () => {
 				if (finished) return;
@@ -2714,7 +2716,10 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			}, 1000);
 			request.on("close", done);
 		});
-		sendJson(response, 200, (await read()) ?? first);
+		const view = (await read()) ?? first;
+		// The client may have gone (or the request been answered) while it waited: answering again would throw.
+		if (response.headersSent || response.destroyed) return;
+		sendJson(response, 200, view);
 		return;
 	}
 
