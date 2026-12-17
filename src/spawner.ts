@@ -199,7 +199,7 @@ import { proxyLlmRequest } from "./openrouter.js";
 import { type OpenRouterKeyStore, selectOpenRouterCredential } from "./openrouter-credentials.js";
 import { withPriceCeilingFallback } from "./openrouter-fallback.js";
 import { resolveAgentLlmProvider } from "./provider-default.js";
-import { PROVIDER_REGISTRY, resolveProviderEntry } from "./provider-registry.js";
+import { providerCredentialEnvNames, resolveProviderEntry } from "./provider-registry.js";
 import {
 	digestLocalAgentRuntime,
 	PYTHON_RUNTIME_SANDBOX_PATH,
@@ -4289,6 +4289,9 @@ export class SandboxSpawner {
 						...(providerName === "openrouter" ? { apiKey: selectedCredential.apiKey } : {}),
 						referer: process.env.OPENROUTER_HTTP_REFERER ?? process.env.OPENROUTER_HTTP_REFERER_URL,
 						title: process.env.OPENROUTER_TITLE ?? "Choreograph Sandbox Management Spike",
+						...(active.runtimeBinding?.constraints.maxReasoningTokensPerCall !== undefined
+							? { reasoningTokens: active.runtimeBinding.constraints.maxReasoningTokensPerCall }
+							: {}),
 					};
 					// A Session priced from a card asks OpenRouter never to charge more than the card. When no provider at
 					// or under it is up, the call is retried once without the ceiling, its quantization rule kept, through
@@ -7647,9 +7650,7 @@ export function resolveLocalNativeSourceProjectRoot(entrypoint: string): string 
 export function localNativeSandboxEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const sandboxEnvironment = { ...environment };
 	const secretNames = new Set([
-		...Object.values(PROVIDER_REGISTRY)
-			.map((entry) => entry.keyEnv)
-			.filter((name): name is string => Boolean(name)),
+		...providerCredentialEnvNames(),
 		"ANTHROPIC_API_KEY",
 		"OPENAI_API_KEY",
 		"PRIME_API_KEY",
@@ -7870,15 +7871,19 @@ function resolveTrustedInferenceModel(active: ActiveSandbox, asserted: unknown):
 		assertOpenRouterRoutingCarried(candidateProvider, admittedDescriptor.api);
 		return {
 			...admittedDescriptor,
+			api: provider.api,
 			baseUrl: provider.baseUrl,
 			maxTokens: Math.min(admittedDescriptor.maxTokens, profileMaxTokens),
 		};
 	}
 
-	const api = typeof candidate.api === "string" ? candidate.api : "openai-completions";
-	if (!new Set(["openai-completions", "anthropic-messages"]).has(api)) {
-		throw new Error(`Sandbox requested unsupported inference API: ${api}`);
+	// The wire API is the host's, from the provider registry (like baseUrl): the body always asserts
+	// openai-completions, which would be wrong for a provider spoken to in its own API (anthropic-messages).
+	const assertedApi = typeof candidate.api === "string" ? candidate.api : "openai-completions";
+	if (!new Set(["openai-completions", "anthropic-messages"]).has(assertedApi)) {
+		throw new Error(`Sandbox requested unsupported inference API: ${assertedApi}`);
 	}
+	const api = provider.api;
 	assertOpenRouterRoutingCarried(candidateProvider, api);
 	const input = Array.isArray(candidate.input)
 		? candidate.input.filter((entry): entry is "text" | "image" => entry === "text" || entry === "image")

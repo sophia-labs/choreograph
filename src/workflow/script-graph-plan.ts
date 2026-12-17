@@ -14,6 +14,7 @@
  * label). An agent that never handed back an answer that fit is recorded too (`wf:Unfit`, with the runtime's words),
  * so nothing a step was given disappears without a trace.
  */
+
 import { agentModeRef } from "../agent-runtime/agent-mode.js";
 import { createMeaningfulObjectRef } from "../agent-runtime/meaningful-object.js";
 import {
@@ -33,6 +34,8 @@ import {
 	mintStandaloneAgentId,
 	STANDALONE_AGENT_IDENTITY_ALGORITHM,
 } from "../agent-subject/agent-ontology.js";
+import { isAgentLlmProvider, KNOWN_PROVIDERS, resolveAgentLlmProvider } from "../provider-default.js";
+import { isLocalProvider } from "../provider-registry.js";
 import {
 	BEING_GEIST_WRITE_TOOLS,
 	beingGeistRef,
@@ -48,6 +51,7 @@ import {
 	GRAPH_PLAN_LIMITS,
 	GRAPH_PLAN_WORKFLOW_NAME,
 	GraphPlanError,
+	type GraphPlanInferenceV1,
 	type GraphPlanSourceV1,
 	type GraphPlanStepV1,
 	type GraphPlanV1,
@@ -60,8 +64,9 @@ import {
 import type { GraphWriter } from "./graph-writer.js";
 import type { WorkflowRunInputs } from "./harness.js";
 import { InvocationFault } from "./invocation.js";
+import { RUN_OUTLINE_SCHEMA, type RunOutlineV1 } from "./run-view.js";
 import type { RunRecord } from "./types.js";
-import { WORKSPACE_CHAT_RUNTIME_CONSTRAINTS, type WorkspaceChatInferenceV1 } from "./workspace-chat.js";
+import { WORKSPACE_CHAT_RUNTIME_CONSTRAINTS } from "./workspace-chat.js";
 
 export { GRAPH_PLAN_WORKFLOW_NAME };
 
@@ -187,7 +192,9 @@ for (const ph of plan.phases) {
 		const given = step.consumes.length
 			? step.consumes.map((c) => "The collection " + c + ":\\n" + JSON.stringify(collections[c] || [], null, 2)).join("\\n\\n")
 			: step.reads && step.reads.length && Object.keys(args.inputs || {}).length === 0
-				? "Begin with your sources."
+				? step.agent.sourcesInline
+					? "Your sources are above, in full. Answer now: call submit()."
+					: "Begin with your sources."
 				: "The run input:\\n" + JSON.stringify(args.inputs || {}, null, 2)
 		const r = await ask(given, opts)
 		if (!answered(r)) unfit.push({ step: step.iri, sitting: step.label, violation: why(r) })
@@ -241,6 +248,8 @@ export interface GraphPlanRequestV1 {
 	readonly definition: string;
 	readonly digest: string;
 	readonly inputs: Record<string, unknown>;
+	/** The model this run asks for (`inference: {provider, model}`); a plan's or a step's own still wins. */
+	readonly inference?: GraphPlanInferenceV1;
 }
 
 export function parseGraphPlanRequest(body: unknown): GraphPlanRequestV1 {
@@ -263,7 +272,46 @@ export function parseGraphPlanRequest(body: unknown): GraphPlanRequestV1 {
 		);
 	}
 	const inputs = isRecord(source.inputs) ? source.inputs : {};
-	return { definition, digest, inputs };
+	const inference = source.inference === undefined ? undefined : parseRunInference(source.inference);
+	return { definition, digest, inputs, ...(inference ? { inference } : {}) };
+}
+
+function parseRunInference(value: unknown): GraphPlanInferenceV1 {
+	const record = isRecord(value) ? value : {};
+	const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+	const model = typeof record.model === "string" ? record.model.trim() : "";
+	if (!isAgentLlmProvider(provider)) {
+		throw new InvocationFault(
+			"inference_provider_unsupported",
+			`inference.provider must be one of ${KNOWN_PROVIDERS.join(", ")}`,
+			400,
+		);
+	}
+	if (!model || model.length > 200 || /\s/.test(model)) {
+		throw new InvocationFault("inference_model_invalid", "inference.model must be a model id", 400);
+	}
+	return { provider, model };
+}
+
+/**
+ * The model a graph-plan run uses when neither it nor its plan names one: `WORKFLOW_PROVIDER` (else
+ * `AGENT_LLM_PROVIDER`) with `WORKFLOW_MODEL`, when `WORKFLOW_MODEL` is set; else the house chat voice, as before.
+ */
+export function resolveWorkflowInference(
+	houseDefault: GraphPlanInferenceV1,
+	env: NodeJS.ProcessEnv = process.env,
+): GraphPlanInferenceV1 {
+	const model = env.WORKFLOW_MODEL?.trim();
+	if (!model) return houseDefault;
+	const named = env.WORKFLOW_PROVIDER?.trim();
+	if (named && !isAgentLlmProvider(named)) {
+		throw new InvocationFault(
+			"inference_provider_unsupported",
+			`WORKFLOW_PROVIDER is "${named}"; use one of ${KNOWN_PROVIDERS.join(", ")}`,
+			503,
+		);
+	}
+	return { provider: named && isAgentLlmProvider(named) ? named : resolveAgentLlmProvider(env), model };
 }
 
 /** Read and compile the definition graph; refuse unless it compiles to exactly the approved digest. */
@@ -301,8 +349,18 @@ export function buildGraphPlanInputs(input: {
 	readonly plan: GraphPlanV1;
 	readonly digest: string;
 	readonly runtimeBundle: { readonly id: string; readonly digest: string };
-	readonly inference: WorkspaceChatInferenceV1;
+	/** The run's model (the run's request, else the host's default); a plan's or a step's own wins over it. */
+	readonly inference: GraphPlanInferenceV1;
+	/**
+	 * Who started the run, and so approved the plan: whoever holds its current digest has approved it (Vera,
+	 * 2026-12-16), a person at the pane's Run pill or an agent alike. The run record names them.
+	 */
+	readonly approvedBy?: string;
 	readonly liveTools?: readonly string[];
+	/** The plan's sources the host read before the run, by source IRI (`readGraphPlanSources`): given in full. */
+	readonly sourceTexts?: ReadonlyMap<string, string>;
+	/** How much a step on a local model may think per call (`maxReasoningTokensPerCall`); absent leaves it alone. */
+	readonly localReasoningTokens?: number;
 	readonly now?: number;
 }): WorkflowRunInputs {
 	const { graphId, graphOwnerPrincipal: ownerPrincipal, plan } = input;
@@ -335,11 +393,38 @@ export function buildGraphPlanInputs(input: {
 	};
 	validateResolvedAgentRuntimeBinding(runtime);
 
+	// Whose model a step runs on: its own, else its workflow's, else the run's (`input.inference`).
+	const inferenceFor = (step: GraphPlanStepV1): GraphPlanInferenceV1 =>
+		step.inference ?? plan.inference ?? input.inference;
+	// A step whose every source the host has read is given them in full and no graph tools: it reads nothing, so it
+	// needs no reader (2026-12-16: a Qwen digest spent most of a 32k window on tool schemas, searches and re-reads).
+	const sourcesInline = (step: GraphPlanStepV1) =>
+		!!step.reads?.length && !!input.sourceTexts && step.reads.every((iri) => input.sourceTexts?.has(iri));
+	// A step on a local model thinks within a budget, so it answers before its context runs out.
+	const runtimeFor = (step: GraphPlanStepV1): AgentRuntimeBindingV2 => {
+		if (input.localReasoningTokens === undefined || !isLocalProvider(inferenceFor(step).provider)) return runtime;
+		const stepConstraints = { ...constraints, maxReasoningTokensPerCall: input.localReasoningTokens };
+		const bound: AgentRuntimeBindingV2 = {
+			...runtime,
+			profileRef: ref(
+				"agent-runtime-profile",
+				`builtin:${GRAPH_PLAN_WORKFLOW_NAME}:runtime-profile:local`,
+				stepConstraints,
+			),
+			constraints: stepConstraints,
+		};
+		validateResolvedAgentRuntimeBinding(bound);
+		return bound;
+	};
 	const agentFor = (step: GraphPlanStepV1) => {
+		const stepInference = inferenceFor(step);
+		const inline = sourcesInline(step);
+		const stepTools = inline ? [] : tools;
+		const stepRuntime = runtimeFor(step);
 		const registeredName = `${GRAPH_PLAN_WORKFLOW_NAME}:${ownerPrincipal}/${graphId}/${plan.name}/${step.id}`;
 		const agentId = mintStandaloneAgentId({ name: registeredName });
 		const agentUri = mintAgentUri(agentId);
-		const systemPrompt = stepSystemPrompt(plan, step, tools);
+		const systemPrompt = stepSystemPrompt(plan, step, stepTools, inline ? input.sourceTexts : undefined);
 		const ontology: AgentOntologyBindingV1 = {
 			schema: AGENT_ONTOLOGY_BINDING_SCHEMA,
 			subject: {
@@ -359,7 +444,7 @@ export function buildGraphPlanInputs(input: {
 					plan: input.digest,
 				}),
 				toolManifest: ref("tool-manifest", `builtin:${GRAPH_PLAN_WORKFLOW_NAME}:reader-tools`, {
-					tools: fence.mode.allowsTool,
+					tools: inline ? [] : fence.mode.allowsTool,
 				}),
 				// Host-issued, like the workspace chat's Reader: the built-in mode is the whole authority, and the
 				// gateway ACL and the cell's lease still govern every call.
@@ -367,7 +452,7 @@ export function buildGraphPlanInputs(input: {
 					issuer: "choreograph-host",
 					mode: agentModeRef(fence.mode),
 				}),
-				runtimeProfile,
+				runtimeProfile: stepRuntime.profileRef,
 			},
 			mode: agentModeRef(fence.mode),
 			resolvedAt: now,
@@ -375,16 +460,17 @@ export function buildGraphPlanInputs(input: {
 		validateAgentOntologyBinding(ontology);
 		return {
 			agentId,
-			provider: input.inference.provider,
-			model: input.inference.model,
+			provider: stepInference.provider,
+			model: stepInference.model,
 			systemPrompt,
-			includeTools: tools,
+			includeTools: stepTools,
+			sourcesInline: inline,
 			// A write session only when the cell serves the being a Geist write; the mode admits no other write.
 			graphAccess: graphPlanBeingGraphAccess({
-				writes: BEING_GEIST_WRITE_TOOLS.filter((tool) => tools.includes(tool)),
+				writes: BEING_GEIST_WRITE_TOOLS.filter((tool) => stepTools.includes(tool)),
 			}),
-			maxTurns: runtime.constraints.maxTurns,
-			runtime,
+			maxTurns: stepRuntime.constraints.maxTurns,
+			runtime: stepRuntime,
 			ontology,
 		};
 	};
@@ -401,12 +487,38 @@ export function buildGraphPlanInputs(input: {
 	const castAgents = Object.fromEntries(
 		runnable.phases.flatMap((phase) => phase.steps.map((step) => [step.iri, step.agent.agentId] as const)),
 	);
+	// The model each step ran on, by step IRI: what the run record names beside the being.
+	const stepInference = Object.fromEntries(
+		plan.phases.flatMap((phase) => phase.steps.map((step) => [step.iri, inferenceFor(step)] as const)),
+	);
 	const first = runnable.phases[0]?.steps[0]?.agent;
+	// What the run is meant to do, for its view (run-view.ts): written into run_started, so the journal alone draws it.
+	const runOutline: RunOutlineV1 = {
+		schema: RUN_OUTLINE_SCHEMA,
+		workflow: plan.workflow,
+		title: plan.title,
+		digest: input.digest,
+		...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
+		phases: runnable.phases.map((phase, i) => ({
+			index: i + 1,
+			title: phase.title,
+			steps: phase.steps.map((step) => ({
+				iri: step.iri,
+				id: step.id,
+				label: step.label,
+				mode: step.mode,
+				...(step.produces ? { produces: step.produces } : {}),
+				...(step.checks ? { checks: step.checks } : {}),
+				model: inferenceFor(step),
+				agentId: step.agent.agentId,
+			})),
+		})),
+	};
 	return {
 		config: {
 			graphId,
-			provider: input.inference.provider,
-			model: input.inference.model,
+			provider: (plan.inference ?? input.inference).provider,
+			model: (plan.inference ?? input.inference).model,
 			toolMode: "dynamic",
 			includeTools: tools,
 			strictToolManifest: false,
@@ -427,12 +539,20 @@ export function buildGraphPlanInputs(input: {
 				workflow: plan.workflow,
 				name: plan.name,
 				castAgents,
+				stepInference,
+				...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
 			},
+			runOutline,
 		},
 	};
 }
 
-function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: readonly string[]): string {
+function stepSystemPrompt(
+	plan: GraphPlanV1,
+	step: GraphPlanStepV1,
+	tools: readonly string[],
+	sourceTexts?: ReadonlyMap<string, string>,
+): string {
 	const lines = [
 		`You are ${step.label} (${step.job}), one step of the workflow "${plan.title}" in this workspace.`,
 		"",
@@ -443,7 +563,17 @@ function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: reado
 	const sources = (step.reads ?? [])
 		.map((iri) => plan.sources?.find((source) => source.iri === iri))
 		.filter((source): source is GraphPlanSourceV1 => source !== undefined);
-	if (sources.length > 0) {
+	if (sources.length > 0 && sourceTexts) {
+		lines.push("Your sources, in full (your instructions may call them by name):", "");
+		for (const source of sources) {
+			lines.push(
+				`<source name="${source.label}" document="${source.documentId}">`,
+				sourceTexts.get(source.iri) ?? "",
+				"</source>",
+				"",
+			);
+		}
+	} else if (sources.length > 0) {
 		lines.push(
 			"You read:",
 			...sources.map((source) => `- ${source.label}: ${sourceWords(source)}.`),
@@ -464,7 +594,9 @@ function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: reado
 	}
 	if (step.itemClass && !step.checks) lines.push(`Each item you hand back is ${withArticle(itemClassName(step))}.`);
 	lines.push(
-		"You may read and search this workspace with your tools. You do not write to it; the host records what you answer.",
+		tools.length > 0
+			? "You may read and search this workspace with your tools. You do not write to it; the host records what you answer."
+			: "You have everything you need above. You do not write to the workspace; the host records what you answer.",
 		...beingMemoryPromptLines(tools),
 		"When you have your answer, call submit() with it. That call is your only answer: never reply in plain text, and do not stop without calling submit().",
 	);
@@ -485,6 +617,74 @@ function itemClassName(step: GraphPlanStepV1): string {
 
 function withArticle(name: string): string {
 	return `${/^(?!uni|use|usu|eu|one)[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
+}
+
+/** How much source text a run gives its steps in full before the rest is left to their tools (~15k tokens). */
+export const GRAPH_PLAN_INLINE_SOURCE_CHARS = 60_000;
+/** How much a step on a local model may think per call, by default. */
+export const GRAPH_PLAN_LOCAL_REASONING_TOKENS = 2_048;
+
+/**
+ * How much a step on a local model may think per call: `CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS` (0 turns it
+ * off, `unbounded` leaves it to the model), else the default.
+ */
+export function graphPlanLocalReasoningTokens(
+	raw = process.env.CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS,
+): number | undefined {
+	const value = raw?.trim();
+	if (!value) return GRAPH_PLAN_LOCAL_REASONING_TOKENS;
+	if (value === "unbounded") return undefined;
+	if (/^\d+$/.test(value)) return Number(value);
+	console.warn(
+		`[graph-plan] CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS=${JSON.stringify(value)} is not a number; keeping ${GRAPH_PLAN_LOCAL_REASONING_TOKENS}`,
+	);
+	return GRAPH_PLAN_LOCAL_REASONING_TOKENS;
+}
+
+/**
+ * Read a plan's sources for its steps, before the run (2026-12-16): each document as Markdown, or the run of blocks a
+ * source names, while the total stays within `budget` characters. A source that cannot be read, or would pass the
+ * budget, is left out, and a step that reads it reads it with its tools as before.
+ */
+export async function readGraphPlanSources(
+	graph: Pick<GraphWriter, "readDocument">,
+	graphId: string,
+	plan: GraphPlanV1,
+	budget = GRAPH_PLAN_INLINE_SOURCE_CHARS,
+): Promise<Map<string, string>> {
+	const texts = new Map<string, string>();
+	let used = 0;
+	for (const source of plan.sources ?? []) {
+		let text: string;
+		try {
+			const doc = await graph.readDocument(graphId, source.documentId, { format: "markdown" });
+			text =
+				source.fromBlock || source.toBlock
+					? blockRange(doc.blocks, source)
+					: (doc.text ?? blockRange(doc.blocks, {}));
+		} catch (error) {
+			console.warn(`[graph-plan] source ${source.id} (${source.documentId}) is left to the step's tools:`, error);
+			continue;
+		}
+		if (used + text.length > budget) continue;
+		used += text.length;
+		texts.set(source.iri, text);
+	}
+	return texts;
+}
+
+function blockRange(
+	blocks: readonly { readonly blockId?: string; readonly text?: string }[],
+	range: { readonly fromBlock?: string; readonly toBlock?: string },
+): string {
+	const from = range.fromBlock ? blocks.findIndex((b) => b.blockId === range.fromBlock) : 0;
+	const to = range.toBlock ? blocks.findIndex((b) => b.blockId === range.toBlock) : blocks.length - 1;
+	if (from < 0 || to < 0) throw new Error("the source's blocks are not in the document");
+	return blocks
+		.slice(from, to + 1)
+		.map((b) => b.text ?? "")
+		.filter(Boolean)
+		.join("\n\n");
 }
 
 /** Where a source is, in the words a step is given: a document, or a run of its blocks. */
@@ -534,6 +734,39 @@ interface GraphPlanRunTestimony {
 	readonly output: unknown;
 	/** The being the host cast for each step, by step IRI (`buildGraphPlanInputs`'s host context). */
 	readonly castAgents?: Readonly<Record<string, string>>;
+	/** The model each step ran on, by step IRI (host context). */
+	readonly stepInference?: Readonly<Record<string, GraphPlanInferenceV1>>;
+	/** What each step's sittings spent, by step IRI, summed from the run's nodes (host facts). */
+	readonly stepUsage?: Readonly<Record<string, GraphPlanStepUsage>>;
+	/** The run's total tokens. */
+	readonly totalTokens?: number;
+	/** Who started the run with the plan's digest, and so approved it (host context). */
+	readonly approvedBy?: string;
+}
+
+export interface GraphPlanStepUsage {
+	readonly sittings: number;
+	readonly tokens: number;
+	readonly toolCalls: number;
+}
+
+/** Sum a run's nodes into their steps, through the being each step was cast as (one being per step). */
+export function graphPlanStepUsage(
+	agents: readonly { readonly agentId?: string; readonly tokens: number; readonly toolCalls: number }[],
+	castAgents: Readonly<Record<string, string>>,
+): Record<string, GraphPlanStepUsage> {
+	const stepOf = new Map(Object.entries(castAgents).map(([step, agentId]) => [agentId, step] as const));
+	const usage: Record<string, { sittings: number; tokens: number; toolCalls: number }> = {};
+	for (const node of agents) {
+		const step = node.agentId ? stepOf.get(node.agentId) : undefined;
+		if (!step) continue;
+		usage[step] ??= { sittings: 0, tokens: 0, toolCalls: 0 };
+		const u = usage[step];
+		u.sittings += 1;
+		u.tokens += Number(node.tokens) || 0;
+		u.toolCalls += Number(node.toolCalls) || 0;
+	}
+	return usage;
 }
 
 /** The run's testimony as a SPARQL update into its own named graph (for a cell that grants `sparql_update`). */
@@ -558,7 +791,7 @@ function graphPlanRunTriples(input: GraphPlanRunTestimony): { runGraph: string; 
 	const run = `<${runGraph}#run>`;
 	const out = isRecord(input.output) ? input.output : {};
 	const triples: string[] = [
-		`${run} a wf:GraphPlanRun ; wf:runId ${lit(input.runId)} ; wf:status ${lit(input.status)} ; wf:definition <${input.definition}> ; wf:definitionDigest ${lit(input.digest)} ; wf:workflow <${input.workflow}> .`,
+		`${run} a wf:GraphPlanRun ; wf:runId ${lit(input.runId)} ; wf:status ${lit(input.status)} ; wf:definition <${input.definition}> ; wf:definitionDigest ${lit(input.digest)} ; wf:workflow <${input.workflow}>${input.approvedBy ? ` ; wf:approvedBy ${lit(input.approvedBy)}` : ""}${input.totalTokens !== undefined ? ` ; wf:tokens ${Math.max(0, Math.trunc(input.totalTokens))}` : ""} .`,
 	];
 	const collections = isRecord(out.collections) ? out.collections : {};
 	const sittings = isRecord(out.sittings) ? out.sittings : {};
@@ -598,8 +831,14 @@ function graphPlanRunTriples(input: GraphPlanRunTestimony): { runGraph: string; 
 		if (typeof rec.step !== "string") return;
 		const agentId = input.castAgents?.[rec.step];
 		const cast = agentId && CANONICAL_AGENT_ID.test(agentId) ? ` ; wf:castAgent <${mintAgentUri(agentId)}>` : "";
+		const inference = input.stepInference?.[rec.step];
+		const model = inference
+			? ` ; wf:inferenceProvider ${lit(inference.provider)} ; wf:inferenceModel ${lit(inference.model)}`
+			: "";
+		const usage = input.stepUsage?.[rec.step];
+		const spent = usage ? ` ; wf:tokens ${usage.tokens} ; wf:toolCalls ${usage.toolCalls}` : "";
 		triples.push(
-			`<${runGraph}#step-${i + 1}> a wf:StepRun ; wf:partOfRun ${run} ; wf:step <${rec.step}> ; wf:runs ${Number(rec.runs) || 0} ; wf:produced ${Number(rec.produced) || 0}${rec.refused !== undefined ? ` ; wf:refused ${Number(rec.refused) || 0}` : ""}${cast} .`,
+			`<${runGraph}#step-${i + 1}> a wf:StepRun ; wf:partOfRun ${run} ; wf:step <${rec.step}> ; wf:runs ${Number(rec.runs) || 0} ; wf:produced ${Number(rec.produced) || 0}${rec.refused !== undefined ? ` ; wf:refused ${Number(rec.refused) || 0}` : ""}${cast}${model}${spent} .`,
 		);
 	});
 	return { runGraph, triples };
@@ -625,6 +864,14 @@ export async function finalizeGraphPlanRun(
 				Object.entries(host.castAgents).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
 			)
 		: {};
+	const stepInference = isRecord(host.stepInference)
+		? Object.fromEntries(
+				Object.entries(host.stepInference).filter(
+					(entry): entry is [string, GraphPlanInferenceV1] =>
+						isRecord(entry[1]) && typeof entry[1].provider === "string" && typeof entry[1].model === "string",
+				),
+			)
+		: {};
 	const testimony: GraphPlanRunTestimony = {
 		runId: run.runId,
 		status: String(run.status),
@@ -633,6 +880,10 @@ export async function finalizeGraphPlanRun(
 		workflow: host.workflow,
 		output: run.output,
 		castAgents,
+		stepInference,
+		stepUsage: graphPlanStepUsage(run.agents ?? [], castAgents),
+		totalTokens: run.totalTokens,
+		...(typeof host.approvedBy === "string" ? { approvedBy: host.approvedBy } : {}),
 	};
 	// gardend's own tool first: it needs only document-write scope, which a self-hosted Compute holds. A cell without
 	// the tool (older than 2026-10-20) still takes the update, when this host may make one.

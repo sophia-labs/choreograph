@@ -164,6 +164,7 @@ import {
 import { commitDomainSourceTurn } from "./workflow/domain-source-turn.js";
 import { buildIngestRequest, postEmporiumIngest, resolveEmporiumIngestBaseUrl } from "./workflow/emporium-ingest.js";
 import { startHostedGitHubEffectWorkerFromEnv } from "./workflow/github-effect-hosted.js";
+import { compileGraphPlan, GraphPlanError, graphPlanDigest, triplesFromSparqlResult } from "./workflow/graph-plan.js";
 import type { GraphWriter } from "./workflow/graph-writer.js";
 import { makeHostedGraphWriter, readOnlyGraphWriter } from "./workflow/graph-writer.js";
 import { compileWorkflow, runWorkflow } from "./workflow/harness.js";
@@ -222,6 +223,7 @@ import {
 import { listRunsProjected } from "./workflow/run-endpoints.js";
 import { stopTestimony, stopWorkflowRun } from "./workflow/run-stop.js";
 import { projectJournalEvent, RunTelemetryEmitter, type TelemetryEvent } from "./workflow/run-telemetry.js";
+import { changedSteps, type RunViewV1, runResults, runView } from "./workflow/run-view.js";
 import {
 	parseMaybeJson,
 	projectAgentSession,
@@ -256,9 +258,12 @@ import {
 	buildGraphPlanInputs,
 	finalizeGraphPlanRun,
 	GRAPH_PLAN_SCRIPT,
+	graphPlanLocalReasoningTokens,
 	loadApprovedGraphPlan,
 	parseGraphPlanRequest,
 	readGraphPlanHostContext,
+	readGraphPlanSources,
+	resolveWorkflowInference,
 } from "./workflow/script-graph-plan.js";
 import {
 	buildHojaSwarmWorkflowInputs,
@@ -621,6 +626,8 @@ registerWorkflow({
 			);
 		}
 		const liveTools = ctx.listGraphTools ? await ctx.listGraphTools() : undefined;
+		// A step is given its sources in full, not a reader's tools, when they fit (2026-12-16).
+		const sourceTexts = await readGraphPlanSources(ctx.graph, ctx.graphId, plan);
 		return buildGraphPlanInputs({
 			graphId: ctx.graphId,
 			graphOwnerPrincipal: ctx.graphOwnerPrincipal,
@@ -628,8 +635,11 @@ registerWorkflow({
 			plan,
 			digest,
 			runtimeBundle,
-			inference: resolveWorkspaceChatInference(),
+			inference: request.inference ?? resolveWorkflowInference(resolveWorkspaceChatInference()),
+			approvedBy: ctx.actorRef,
 			...(liveTools ? { liveTools } : {}),
+			sourceTexts,
+			localReasoningTokens: graphPlanLocalReasoningTokens(),
 		});
 	},
 	async finalizeRun(run, ctx) {
@@ -2585,6 +2595,140 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		return;
 	}
 
+	// GET /api/workflows/runs/:runId/results — every item the run's sittings handed back, by step, with the sitting
+	// and model that made each (run-view.ts runResults). Readable while the run is going.
+	const runResultsMatch = pathname.match(/^\/api\/workflows\/runs\/([^/]+)\/results$/);
+	if (method === "GET" && runResultsMatch) {
+		span?.updateName("GET /api/workflows/runs/:runId/results");
+		const ownerUserId = await requireAuthenticatedOwnerOrToken(request, response, url);
+		if (!ownerUserId) return;
+		const { header, events } = await ctx.journal.readRun(decodeURIComponent(runResultsMatch[1]));
+		if (!header) {
+			sendJson(response, 404, { error: "Run not found" });
+			return;
+		}
+		sendJson(response, 200, runResults(header, events));
+		return;
+	}
+
+	// GET /api/workflows/runs/:runId/view — the run's view (run-view.ts): one picture of the run, folded from its
+	// journal, that every surface reads instead of raw events (design-sophia-runs §1, 2026-12-16).
+	//   JSON (default): the view now. With `?since=<seq>&wait=<ms>` (≤ 60 s), waits until the run has an event past
+	//     `since`, or the wait ends, then answers: the long poll behind gardend's run_follow.
+	//   Accept: text/event-stream: `view` (the whole view) at once, then `steps` (the run, totals, phases and only the
+	//     steps that changed, with the new seq) as the run moves, batched at most four times a second; `end` and close
+	//     when the run ends. Reconnecting starts again from a whole view.
+	const runViewMatch = pathname.match(/^\/api\/workflows\/runs\/([^/]+)\/view$/);
+	if (method === "GET" && runViewMatch) {
+		span?.updateName("GET /api/workflows/runs/:runId/view");
+		const runId = decodeURIComponent(runViewMatch[1]);
+		const ownerUserId = await requireAuthenticatedOwnerOrToken(request, response, url);
+		if (!ownerUserId) return;
+		const read = async () => {
+			const { header, events } = await ctx.journal.readRun(runId);
+			return header ? runView(header, events) : null;
+		};
+		const first = await read();
+		if (!first) {
+			sendJson(response, 404, { error: "Run not found" });
+			return;
+		}
+		const isLive = (view: RunViewV1) => view.run.status === "running" || view.run.status === "stopping";
+		if (request.headers.accept?.includes("text/event-stream")) {
+			response.setTimeout(0);
+			response.writeHead(200, {
+				"content-type": "text/event-stream",
+				"cache-control": "no-cache, no-transform",
+				connection: "keep-alive",
+				"x-accel-buffering": "no",
+			});
+			const send = (event: string, data: unknown) =>
+				response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+			send("view", first);
+			if (!isLive(first)) {
+				send("end", { status: first.run.status });
+				response.end();
+				return;
+			}
+			let last = first;
+			let closed = false;
+			let timer: NodeJS.Timeout | undefined;
+			const heartbeat = setInterval(() => {
+				if (!closed) response.write(":keepalive\n\n");
+			}, 15_000);
+			// The telemetry bus carries only top-level events (a node queued or done, a phase, the run's end), not a
+			// sitting's tool calls: so look at the journal once a second too, and a running step's activity line moves.
+			const tick = setInterval(() => {
+				if (!closed && !timer) timer = setTimeout(() => void flush(), 0);
+			}, 1000);
+			const close = () => {
+				if (closed) return;
+				closed = true;
+				clearInterval(heartbeat);
+				clearInterval(tick);
+				if (timer) clearTimeout(timer);
+				unsubscribe();
+				response.end();
+			};
+			const flush = async () => {
+				timer = undefined;
+				if (closed) return;
+				const next = await read().catch(() => null);
+				if (!next || closed) return;
+				const steps = changedSteps(last, next);
+				if (steps.length || next.run.status !== last.run.status || next.seq !== last.seq) {
+					send("steps", { seq: next.seq, run: next.run, totals: next.totals, phases: next.phases, steps });
+				}
+				last = next;
+				if (!isLive(next)) {
+					send("end", { status: next.run.status });
+					close();
+				}
+			};
+			const unsubscribe = ctx.telemetry.subscribe((te) => {
+				if (closed || te.resultRef !== runId || timer) return;
+				timer = setTimeout(() => void flush(), 250);
+			});
+			request.on("close", close);
+			return;
+		}
+		const since = Number.parseInt(url.searchParams.get("since") ?? "", 10);
+		const waitMs = Math.min(60_000, Math.max(0, Number.parseInt(url.searchParams.get("wait") ?? "0", 10) || 0));
+		if (!Number.isFinite(since) || waitMs === 0 || first.seq > since || !isLive(first)) {
+			sendJson(response, 200, first);
+			return;
+		}
+		// The server answers any request still open at 30 s with a 408; a wait may last 60 s, so it sets its own limit.
+		response.setTimeout(waitMs + 5_000);
+		await new Promise<void>((resolve) => {
+			const done = () => {
+				if (finished) return;
+				finished = true;
+				clearTimeout(timeout);
+				clearInterval(tick);
+				unsubscribe();
+				resolve();
+			};
+			let finished = false;
+			const timeout = setTimeout(done, waitMs);
+			const unsubscribe = ctx.telemetry.subscribe((te) => {
+				if (te.resultRef === runId && te.seq > since) setTimeout(done, 250);
+			});
+			// Tool calls never reach the telemetry bus: look at the journal once a second too.
+			const tick = setInterval(() => {
+				void ctx.journal.listEventsSince(runId, since + 1).then((events) => {
+					if (events.length && !finished) done();
+				});
+			}, 1000);
+			request.on("close", done);
+		});
+		const view = (await read()) ?? first;
+		// The client may have gone (or the request been answered) while it waited: answering again would throw.
+		if (response.headersSent || response.destroyed) return;
+		sendJson(response, 200, view);
+		return;
+	}
+
 	// GET /api/workflows/runs/:runId/events — Contract A live-tail SSE stream +
 	// poll-since-seq JSON fallback. Transport selected by Accept header:
 	//   Accept: text/event-stream → SSE primary (replay from journal then tail live)
@@ -3573,6 +3717,27 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		return;
 	}
 
+	// POST /api/graph-plans/compile — compile a graph-plan-v1 definition the caller sends as its triples (the W3C
+	// SPARQL JSON of `SELECT ?s ?p ?o` over the definition graph) and answer the plan and the digest a run of it must
+	// name, or its problems. Pure: no graph is read, so a caller (gardend's workflow_plan_read) learns the digest from
+	// the one compiler of record. A run still re-reads its definition and refuses any other digest.
+	if (method === "POST" && pathname === "/api/graph-plans/compile") {
+		const ownerUserId = await requireAuthenticatedOwner(request, response);
+		if (!ownerUserId) return;
+		const body = (await readJsonBody(request)) as { sparql?: unknown };
+		try {
+			const plan = compileGraphPlan(triplesFromSparqlResult(body?.sparql));
+			sendJson(response, 200, { conforms: true, digest: graphPlanDigest(plan), plan });
+		} catch (error) {
+			if (error instanceof GraphPlanError) {
+				sendJson(response, 200, { conforms: false, problems: error.problems });
+				return;
+			}
+			throw error;
+		}
+		return;
+	}
+
 	// POST /api/workflows/run — legacy workflow-run face.
 	// POST /api/invocations — canonical InvocationEnvelope/Receipt face.
 	// Callers that send no `workflow_name` default to survey-synthesize: zero
@@ -4312,7 +4477,14 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 					type: "run_started",
 					ts: startedAt,
 					// Whether this run's records may ever be filed (`records-lane.ts`): decided now, never later.
-					payload: { workflowName: entry.compiled.meta.name, recordsLane: runRecordsStamp },
+					payload: {
+						workflowName: entry.compiled.meta.name,
+						recordsLane: runRecordsStamp,
+						// A graph plan's outline (run-view.ts): steps, models, beings. The run's view is drawn from the journal alone.
+						...(isRecord(inputs.hostContext) && isRecord(inputs.hostContext.runOutline)
+							? { plan: inputs.hostContext.runOutline }
+							: {}),
+					},
 				});
 			} catch (err) {
 				console.error(`[workflow] journal createRun failed for ${runId}: ${String(err)}`);

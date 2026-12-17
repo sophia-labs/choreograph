@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { RawPriceOverride, RawPricing } from "./billing-rate-card.js";
 import { OpenRouterUsageTap, type UsageTapSession } from "./openrouter-usage-tap.js";
-import { isKnownProvider, PROVIDER_REGISTRY, resolveProviderEntry } from "./provider-registry.js";
+import { isKnownProvider, PROVIDER_REGISTRY, providerApiKey, resolveProviderEntry } from "./provider-registry.js";
 import type { ProxyAssistantMessageEvent } from "./wire-protocol.js";
 
 export interface OpenRouterOptions {
@@ -31,6 +31,11 @@ export interface ProxyLlmOptions {
 	tapUsage?: boolean;
 	/** Ends the call: the host aborts it when it ends the sitting that made it. */
 	signal?: AbortSignal;
+	/**
+	 * How much the model may think on this call (the sitting's `maxReasoningTokensPerCall`): 0 off, else a budget.
+	 * Sent only to a local llama.cpp server, which closes the reasoning at the budget; other providers ignore it.
+	 */
+	reasoningTokens?: number;
 }
 
 export interface LoadOpenRouterModelCatalogOptions extends OpenRouterOptions {
@@ -210,13 +215,19 @@ export async function* proxyLlmRequest(
 	const provider = providerOf(model);
 	assertOpenRouterApi(provider, model);
 
-	const entry = resolveProviderEntry(provider);
+	const entry = resolveProviderEntry(provider, env);
 	if (!entry) {
 		throw new Error(`Unsupported LLM provider: "${provider}" (known: ${Object.keys(PROVIDER_REGISTRY).join(", ")})`);
 	}
 
-	const apiKey = options.apiKey ?? env[entry.credential.keyEnv];
-	if (!apiKey) throw new Error(`${entry.credential.keyEnv} is required for non-mock ${provider} models`);
+	const apiKey = options.apiKey ?? providerApiKey(entry, env);
+	if (!apiKey) {
+		const names =
+			entry.credential.kind === "environment"
+				? [entry.credential.keyEnv, ...(entry.credential.fallbackKeyEnvs ?? [])].join(" or ")
+				: provider;
+		throw new Error(`${names} is required for non-mock ${provider} models`);
+	}
 
 	const { streamSimple } = await loadPiAiModule();
 	// OpenRouter attribution headers are provider-specific; only send them for openrouter.
@@ -238,6 +249,9 @@ export async function* proxyLlmRequest(
 		transport: options.transport,
 		...(options.signal ? { signal: options.signal } : {}),
 		...openRouterCacheRetention(provider),
+		...(options.reasoningTokens !== undefined && provider === "llamacpp"
+			? { onPayload: (payload: unknown) => withLlamaReasoningBudget(payload, options.reasoningTokens as number) }
+			: {}),
 	});
 
 	try {
@@ -253,6 +267,25 @@ export async function* proxyLlmRequest(
 	} finally {
 		tap?.close();
 	}
+}
+
+/**
+ * A llama.cpp chat request with its reasoning bounded (2026-12-16): `enable_thinking` off at 0 (the chat template's
+ * switch, which Qwen's honours), else on with `thinking_budget_tokens`, at which the server closes the reasoning and
+ * the model answers. A board digest on Qwen thought for 12,000 tokens and ran out of its context before it answered.
+ */
+export function withLlamaReasoningBudget(payload: unknown, tokens: number): unknown {
+	if (typeof payload !== "object" || payload === null) return payload;
+	const body = payload as Record<string, unknown>;
+	const kwargs =
+		typeof body.chat_template_kwargs === "object" && body.chat_template_kwargs !== null
+			? body.chat_template_kwargs
+			: {};
+	return {
+		...body,
+		chat_template_kwargs: { ...kwargs, enable_thinking: tokens > 0 },
+		...(tokens > 0 ? { thinking_budget_tokens: tokens } : {}),
+	};
 }
 
 let sharedUsageTap: OpenRouterUsageTap | undefined;
