@@ -4289,6 +4289,9 @@ export class SandboxSpawner {
 						...(providerName === "openrouter" ? { apiKey: selectedCredential.apiKey } : {}),
 						referer: process.env.OPENROUTER_HTTP_REFERER ?? process.env.OPENROUTER_HTTP_REFERER_URL,
 						title: process.env.OPENROUTER_TITLE ?? "Choreograph Sandbox Management Spike",
+						...(active.runtimeBinding?.constraints.maxReasoningTokensPerCall !== undefined
+							? { reasoningTokens: active.runtimeBinding.constraints.maxReasoningTokensPerCall }
+							: {}),
 					};
 					// A Session priced from a card asks OpenRouter never to charge more than the card. When no provider at
 					// or under it is up, the call is retried once without the ceiling, its quantization rule kept, through

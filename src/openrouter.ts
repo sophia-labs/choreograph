@@ -31,6 +31,11 @@ export interface ProxyLlmOptions {
 	tapUsage?: boolean;
 	/** Ends the call: the host aborts it when it ends the sitting that made it. */
 	signal?: AbortSignal;
+	/**
+	 * How much the model may think on this call (the sitting's `maxReasoningTokensPerCall`): 0 off, else a budget.
+	 * Sent only to a local llama.cpp server, which closes the reasoning at the budget; other providers ignore it.
+	 */
+	reasoningTokens?: number;
 }
 
 export interface LoadOpenRouterModelCatalogOptions extends OpenRouterOptions {
@@ -244,6 +249,9 @@ export async function* proxyLlmRequest(
 		transport: options.transport,
 		...(options.signal ? { signal: options.signal } : {}),
 		...openRouterCacheRetention(provider),
+		...(options.reasoningTokens !== undefined && provider === "llamacpp"
+			? { onPayload: (payload: unknown) => withLlamaReasoningBudget(payload, options.reasoningTokens as number) }
+			: {}),
 	});
 
 	try {
@@ -259,6 +267,25 @@ export async function* proxyLlmRequest(
 	} finally {
 		tap?.close();
 	}
+}
+
+/**
+ * A llama.cpp chat request with its reasoning bounded (2026-12-16): `enable_thinking` off at 0 (the chat template's
+ * switch, which Qwen's honours), else on with `thinking_budget_tokens`, at which the server closes the reasoning and
+ * the model answers. A board digest on Qwen thought for 12,000 tokens and ran out of its context before it answered.
+ */
+export function withLlamaReasoningBudget(payload: unknown, tokens: number): unknown {
+	if (typeof payload !== "object" || payload === null) return payload;
+	const body = payload as Record<string, unknown>;
+	const kwargs =
+		typeof body.chat_template_kwargs === "object" && body.chat_template_kwargs !== null
+			? body.chat_template_kwargs
+			: {};
+	return {
+		...body,
+		chat_template_kwargs: { ...kwargs, enable_thinking: tokens > 0 },
+		...(tokens > 0 ? { thinking_budget_tokens: tokens } : {}),
+	};
 }
 
 let sharedUsageTap: OpenRouterUsageTap | undefined;

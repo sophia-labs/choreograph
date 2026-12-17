@@ -258,9 +258,11 @@ import {
 	buildGraphPlanInputs,
 	finalizeGraphPlanRun,
 	GRAPH_PLAN_SCRIPT,
+	graphPlanLocalReasoningTokens,
 	loadApprovedGraphPlan,
 	parseGraphPlanRequest,
 	readGraphPlanHostContext,
+	readGraphPlanSources,
 	resolveWorkflowInference,
 } from "./workflow/script-graph-plan.js";
 import {
@@ -624,6 +626,8 @@ registerWorkflow({
 			);
 		}
 		const liveTools = ctx.listGraphTools ? await ctx.listGraphTools() : undefined;
+		// A step is given its sources in full, not a reader's tools, when they fit (2026-12-16).
+		const sourceTexts = await readGraphPlanSources(ctx.graph, ctx.graphId, plan);
 		return buildGraphPlanInputs({
 			graphId: ctx.graphId,
 			graphOwnerPrincipal: ctx.graphOwnerPrincipal,
@@ -634,6 +638,8 @@ registerWorkflow({
 			inference: request.inference ?? resolveWorkflowInference(resolveWorkspaceChatInference()),
 			approvedBy: ctx.actorRef,
 			...(liveTools ? { liveTools } : {}),
+			sourceTexts,
+			localReasoningTokens: graphPlanLocalReasoningTokens(),
 		});
 	},
 	async finalizeRun(run, ctx) {

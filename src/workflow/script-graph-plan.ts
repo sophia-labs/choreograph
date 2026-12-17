@@ -35,6 +35,7 @@ import {
 	STANDALONE_AGENT_IDENTITY_ALGORITHM,
 } from "../agent-subject/agent-ontology.js";
 import { isAgentLlmProvider, KNOWN_PROVIDERS, resolveAgentLlmProvider } from "../provider-default.js";
+import { isLocalProvider } from "../provider-registry.js";
 import {
 	BEING_GEIST_WRITE_TOOLS,
 	beingGeistRef,
@@ -191,7 +192,9 @@ for (const ph of plan.phases) {
 		const given = step.consumes.length
 			? step.consumes.map((c) => "The collection " + c + ":\\n" + JSON.stringify(collections[c] || [], null, 2)).join("\\n\\n")
 			: step.reads && step.reads.length && Object.keys(args.inputs || {}).length === 0
-				? "Begin with your sources."
+				? step.agent.sourcesInline
+					? "Your sources are above, in full. Answer now: call submit()."
+					: "Begin with your sources."
 				: "The run input:\\n" + JSON.stringify(args.inputs || {}, null, 2)
 		const r = await ask(given, opts)
 		if (!answered(r)) unfit.push({ step: step.iri, sitting: step.label, violation: why(r) })
@@ -354,6 +357,10 @@ export function buildGraphPlanInputs(input: {
 	 */
 	readonly approvedBy?: string;
 	readonly liveTools?: readonly string[];
+	/** The plan's sources the host read before the run, by source IRI (`readGraphPlanSources`): given in full. */
+	readonly sourceTexts?: ReadonlyMap<string, string>;
+	/** How much a step on a local model may think per call (`maxReasoningTokensPerCall`); absent leaves it alone. */
+	readonly localReasoningTokens?: number;
 	readonly now?: number;
 }): WorkflowRunInputs {
 	const { graphId, graphOwnerPrincipal: ownerPrincipal, plan } = input;
@@ -389,12 +396,35 @@ export function buildGraphPlanInputs(input: {
 	// Whose model a step runs on: its own, else its workflow's, else the run's (`input.inference`).
 	const inferenceFor = (step: GraphPlanStepV1): GraphPlanInferenceV1 =>
 		step.inference ?? plan.inference ?? input.inference;
+	// A step whose every source the host has read is given them in full and no graph tools: it reads nothing, so it
+	// needs no reader (2026-12-16: a Qwen digest spent most of a 32k window on tool schemas, searches and re-reads).
+	const sourcesInline = (step: GraphPlanStepV1) =>
+		!!step.reads?.length && !!input.sourceTexts && step.reads.every((iri) => input.sourceTexts?.has(iri));
+	// A step on a local model thinks within a budget, so it answers before its context runs out.
+	const runtimeFor = (step: GraphPlanStepV1): AgentRuntimeBindingV2 => {
+		if (input.localReasoningTokens === undefined || !isLocalProvider(inferenceFor(step).provider)) return runtime;
+		const stepConstraints = { ...constraints, maxReasoningTokensPerCall: input.localReasoningTokens };
+		const bound: AgentRuntimeBindingV2 = {
+			...runtime,
+			profileRef: ref(
+				"agent-runtime-profile",
+				`builtin:${GRAPH_PLAN_WORKFLOW_NAME}:runtime-profile:local`,
+				stepConstraints,
+			),
+			constraints: stepConstraints,
+		};
+		validateResolvedAgentRuntimeBinding(bound);
+		return bound;
+	};
 	const agentFor = (step: GraphPlanStepV1) => {
 		const stepInference = inferenceFor(step);
+		const inline = sourcesInline(step);
+		const stepTools = inline ? [] : tools;
+		const stepRuntime = runtimeFor(step);
 		const registeredName = `${GRAPH_PLAN_WORKFLOW_NAME}:${ownerPrincipal}/${graphId}/${plan.name}/${step.id}`;
 		const agentId = mintStandaloneAgentId({ name: registeredName });
 		const agentUri = mintAgentUri(agentId);
-		const systemPrompt = stepSystemPrompt(plan, step, tools);
+		const systemPrompt = stepSystemPrompt(plan, step, stepTools, inline ? input.sourceTexts : undefined);
 		const ontology: AgentOntologyBindingV1 = {
 			schema: AGENT_ONTOLOGY_BINDING_SCHEMA,
 			subject: {
@@ -414,7 +444,7 @@ export function buildGraphPlanInputs(input: {
 					plan: input.digest,
 				}),
 				toolManifest: ref("tool-manifest", `builtin:${GRAPH_PLAN_WORKFLOW_NAME}:reader-tools`, {
-					tools: fence.mode.allowsTool,
+					tools: inline ? [] : fence.mode.allowsTool,
 				}),
 				// Host-issued, like the workspace chat's Reader: the built-in mode is the whole authority, and the
 				// gateway ACL and the cell's lease still govern every call.
@@ -422,7 +452,7 @@ export function buildGraphPlanInputs(input: {
 					issuer: "choreograph-host",
 					mode: agentModeRef(fence.mode),
 				}),
-				runtimeProfile,
+				runtimeProfile: stepRuntime.profileRef,
 			},
 			mode: agentModeRef(fence.mode),
 			resolvedAt: now,
@@ -433,13 +463,14 @@ export function buildGraphPlanInputs(input: {
 			provider: stepInference.provider,
 			model: stepInference.model,
 			systemPrompt,
-			includeTools: tools,
+			includeTools: stepTools,
+			sourcesInline: inline,
 			// A write session only when the cell serves the being a Geist write; the mode admits no other write.
 			graphAccess: graphPlanBeingGraphAccess({
-				writes: BEING_GEIST_WRITE_TOOLS.filter((tool) => tools.includes(tool)),
+				writes: BEING_GEIST_WRITE_TOOLS.filter((tool) => stepTools.includes(tool)),
 			}),
-			maxTurns: runtime.constraints.maxTurns,
-			runtime,
+			maxTurns: stepRuntime.constraints.maxTurns,
+			runtime: stepRuntime,
 			ontology,
 		};
 	};
@@ -516,7 +547,12 @@ export function buildGraphPlanInputs(input: {
 	};
 }
 
-function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: readonly string[]): string {
+function stepSystemPrompt(
+	plan: GraphPlanV1,
+	step: GraphPlanStepV1,
+	tools: readonly string[],
+	sourceTexts?: ReadonlyMap<string, string>,
+): string {
 	const lines = [
 		`You are ${step.label} (${step.job}), one step of the workflow "${plan.title}" in this workspace.`,
 		"",
@@ -527,7 +563,17 @@ function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: reado
 	const sources = (step.reads ?? [])
 		.map((iri) => plan.sources?.find((source) => source.iri === iri))
 		.filter((source): source is GraphPlanSourceV1 => source !== undefined);
-	if (sources.length > 0) {
+	if (sources.length > 0 && sourceTexts) {
+		lines.push("Your sources, in full (your instructions may call them by name):", "");
+		for (const source of sources) {
+			lines.push(
+				`<source name="${source.label}" document="${source.documentId}">`,
+				sourceTexts.get(source.iri) ?? "",
+				"</source>",
+				"",
+			);
+		}
+	} else if (sources.length > 0) {
 		lines.push(
 			"You read:",
 			...sources.map((source) => `- ${source.label}: ${sourceWords(source)}.`),
@@ -548,7 +594,9 @@ function stepSystemPrompt(plan: GraphPlanV1, step: GraphPlanStepV1, tools: reado
 	}
 	if (step.itemClass && !step.checks) lines.push(`Each item you hand back is ${withArticle(itemClassName(step))}.`);
 	lines.push(
-		"You may read and search this workspace with your tools. You do not write to it; the host records what you answer.",
+		tools.length > 0
+			? "You may read and search this workspace with your tools. You do not write to it; the host records what you answer."
+			: "You have everything you need above. You do not write to the workspace; the host records what you answer.",
 		...beingMemoryPromptLines(tools),
 		"When you have your answer, call submit() with it. That call is your only answer: never reply in plain text, and do not stop without calling submit().",
 	);
@@ -569,6 +617,74 @@ function itemClassName(step: GraphPlanStepV1): string {
 
 function withArticle(name: string): string {
 	return `${/^(?!uni|use|usu|eu|one)[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
+}
+
+/** How much source text a run gives its steps in full before the rest is left to their tools (~15k tokens). */
+export const GRAPH_PLAN_INLINE_SOURCE_CHARS = 60_000;
+/** How much a step on a local model may think per call, by default. */
+export const GRAPH_PLAN_LOCAL_REASONING_TOKENS = 2_048;
+
+/**
+ * How much a step on a local model may think per call: `CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS` (0 turns it
+ * off, `unbounded` leaves it to the model), else the default.
+ */
+export function graphPlanLocalReasoningTokens(
+	raw = process.env.CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS,
+): number | undefined {
+	const value = raw?.trim();
+	if (!value) return GRAPH_PLAN_LOCAL_REASONING_TOKENS;
+	if (value === "unbounded") return undefined;
+	if (/^\d+$/.test(value)) return Number(value);
+	console.warn(
+		`[graph-plan] CHOREOGRAPH_GRAPH_PLAN_LOCAL_REASONING_TOKENS=${JSON.stringify(value)} is not a number; keeping ${GRAPH_PLAN_LOCAL_REASONING_TOKENS}`,
+	);
+	return GRAPH_PLAN_LOCAL_REASONING_TOKENS;
+}
+
+/**
+ * Read a plan's sources for its steps, before the run (2026-12-16): each document as Markdown, or the run of blocks a
+ * source names, while the total stays within `budget` characters. A source that cannot be read, or would pass the
+ * budget, is left out, and a step that reads it reads it with its tools as before.
+ */
+export async function readGraphPlanSources(
+	graph: Pick<GraphWriter, "readDocument">,
+	graphId: string,
+	plan: GraphPlanV1,
+	budget = GRAPH_PLAN_INLINE_SOURCE_CHARS,
+): Promise<Map<string, string>> {
+	const texts = new Map<string, string>();
+	let used = 0;
+	for (const source of plan.sources ?? []) {
+		let text: string;
+		try {
+			const doc = await graph.readDocument(graphId, source.documentId, { format: "markdown" });
+			text =
+				source.fromBlock || source.toBlock
+					? blockRange(doc.blocks, source)
+					: (doc.text ?? blockRange(doc.blocks, {}));
+		} catch (error) {
+			console.warn(`[graph-plan] source ${source.id} (${source.documentId}) is left to the step's tools:`, error);
+			continue;
+		}
+		if (used + text.length > budget) continue;
+		used += text.length;
+		texts.set(source.iri, text);
+	}
+	return texts;
+}
+
+function blockRange(
+	blocks: readonly { readonly blockId?: string; readonly text?: string }[],
+	range: { readonly fromBlock?: string; readonly toBlock?: string },
+): string {
+	const from = range.fromBlock ? blocks.findIndex((b) => b.blockId === range.fromBlock) : 0;
+	const to = range.toBlock ? blocks.findIndex((b) => b.blockId === range.toBlock) : blocks.length - 1;
+	if (from < 0 || to < 0) throw new Error("the source's blocks are not in the document");
+	return blocks
+		.slice(from, to + 1)
+		.map((b) => b.text ?? "")
+		.filter(Boolean)
+		.join("\n\n");
 }
 
 /** Where a source is, in the words a step is given: a document, or a run of its blocks. */
@@ -644,7 +760,8 @@ export function graphPlanStepUsage(
 	for (const node of agents) {
 		const step = node.agentId ? stepOf.get(node.agentId) : undefined;
 		if (!step) continue;
-		const u = (usage[step] ??= { sittings: 0, tokens: 0, toolCalls: 0 });
+		usage[step] ??= { sittings: 0, tokens: 0, toolCalls: 0 };
+		const u = usage[step];
 		u.sittings += 1;
 		u.tokens += Number(node.tokens) || 0;
 		u.toolCalls += Number(node.toolCalls) || 0;
