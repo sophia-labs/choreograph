@@ -49,11 +49,11 @@ const SESSION_START_WAIT_MS = 30_000;
 const POLL_MS = 100;
 
 /**
- * Where a conversation's message can be held: before its spent session is closed, once that one has ended and before
- * the next is opened, once the next exists and before the thread is bound to it, and before a message goes on to the
- * session there is.
+ * Where a conversation's message can be held: before its spent session is closed; once it is closed, before it is
+ * ended; once it has ended, before the next is opened; once the next exists, before the thread is bound to it; and
+ * before a message goes on to the session there is.
  */
-export type ConversationHoldPoint = "closing" | "opening" | "binding" | "continuing";
+export type ConversationHoldPoint = "closing" | "closed" | "opening" | "binding" | "continuing";
 export type ConversationHold = (point: ConversationHoldPoint, commandId: string) => Promise<void>;
 
 export interface SessionThreadRouteDeps {
@@ -506,6 +506,7 @@ async function settleThreadMessage(
 				// From here the old session takes nothing more. Something reached it since it was seen idle: look again.
 				const closed = await deps.runtime.conversations.closeForRollover(thread?.session_id as string, roll, now());
 				if (!closed) continue;
+				await deps.hold?.("closed", message.commandId);
 			}
 			const claimed = await deps.runtime.claimSessionThreadStart(key, {
 				ownerUserId: deps.ownerUserId,

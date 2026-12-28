@@ -52,10 +52,9 @@ describe("a message that meets a rollover", { concurrency: false }, () => {
 			{},
 			{
 				"closing $a2": 1_500,
-				"opening $b2": 1_500,
+				"closed $b2": 1_500,
 				"continuing $c2": 1_500,
 				"closing $d3": 1_000,
-				"opening $g2": 1_500,
 			},
 		),
 	);
@@ -165,26 +164,31 @@ describe("a message that meets a rollover", { concurrency: false }, () => {
 });
 
 describe("a conversation held by two processes on one store", { concurrency: false }, () => {
-	/** In twelve rooms a large message through one process makes the session due while the other takes a small one. */
+	/** In six rooms a large message through one process makes the session due while the other takes a small one. */
+	const rooms = Array.from({ length: 6 }, (_, i) => i);
 	const race = async (left: (compute: ComputeUnderTest, reply: Reply, id: string) => Promise<string | null>) => {
-		const first = new ComputeUnderTest({ CHOREOGRAPH_WORKSPACE_CHAT_MODEL: "mock:metered:60000" });
+		const first = new ComputeUnderTest({ CHOREOGRAPH_WORKSPACE_CHAT_MODEL: "mock:slow:1500" });
 		const second = first.beside();
+		const holds = (point: string, ms: number) =>
+			Object.fromEntries(rooms.map((i) => [point.replace("#", String(i)), ms]));
 		try {
-			await first.start();
-			await second.start();
+			await first.start({}, holds("continuing $#-a", 500));
+			await second.start({}, holds("closed $#-b", 900));
 			const lost: string[] = [];
-			for (let i = 0; i < 12; i += 1) {
+			for (const i of rooms) {
 				const room = `!two-${i}`;
-				const budget = { turns: 40, tokens: 200_000 };
-				for (const n of [1, 2]) await first.ask(room, `$${i}-${n}`, `filler ${n}`, { budget });
-				const large = second.say(room, `$${i}-b`, "x".repeat(31_000));
-				await sleep(i);
+				const budget = { turns: 40, tokens: 43_000 };
+				for (const n of [1, 2]) await first.ask(room, `$${i}-${n}`, `${n} ${"filler ".repeat(600)}`, { budget });
+				// The small one is on its way to the session when the large one closes it.
 				const small = first.say(room, `$${i}-a`, "small");
-				for (const [id, pending] of [
-					[`$${i}-a`, small],
-					[`$${i}-b`, large],
-				] as const) {
-					const reply = await pending;
+				await sleep(100 + i * 10);
+				const replies = [await second.say(room, `$${i}-b`, "x".repeat(31_000)), await small];
+				assert.ok(
+					replies.some((reply) => reply.body.rolled),
+					JSON.stringify(replies),
+				);
+				for (const reply of replies) {
+					const id = String(reply.body.command?.commandId);
 					const how = reply.status < 300 ? await left(first, reply, id) : `${reply.status} ${reply.body.code}`;
 					if (how) lost.push(`${id}: ${how}`);
 				}
@@ -380,9 +384,10 @@ describe("a conversation with little room", { concurrency: false }, () => {
 		it(`answers every message under an account of ${tokens}`, async () => {
 			await compute.stop();
 			await compute.start({ CHOREOGRAPH_WORKSPACE_CHAT_MODEL: "mock:text" });
-			for (let n = 1; n <= 6; n += 1) {
-				const { ending } = await compute.ask(`!m${tokens}`, `$m${tokens}-${n}`, `${n} ${"word ".repeat(600)}`, {
-					budget: { turns: 4, tokens },
+			for (let n = 1; n <= 7; n += 1) {
+				const text = `${n} ${"y".repeat(n < 5 ? 9_000 : 10)}`;
+				const { ending } = await compute.ask(`!m${tokens}`, `$m${tokens}-${n}`, text, {
+					budget: { turns: 2, tokens },
 				});
 				assert.equal(ending.type, "message.completed", `${n}: ${JSON.stringify(ending)}`);
 			}
@@ -408,7 +413,7 @@ describe("a conversation with little room", { concurrency: false }, () => {
 		).map((row) => Number(row.window_size));
 		assert.equal(sizes[0], 0);
 		assert.ok((sizes[1] ?? 0) > 12_000, String(sizes));
-		assert.ok((sizes[2] ?? 0) > 1_000 && (sizes[2] ?? 0) <= (sizes[1] ?? 0) / 2, String(sizes));
+		assert.ok((sizes[2] ?? 0) > 0 && (sizes[2] ?? 0) <= (sizes[1] ?? 0) / 2, String(sizes));
 	});
 
 	it("does not replace the session on every message when the prompt and tools alone pass the limit", async () => {

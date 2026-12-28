@@ -76,8 +76,8 @@ also takes an answer (`outputReserveTokens`), and gives the window half of what 
 room too. The size of prompt and tools is measured, not assumed: the newest session's first settled
 call less the words that session opened on (`opening_size`); for the account as Compute estimates it (bytes), for the
 context by the same share of what the provider reported. No call yet known: nothing is subtracted. A window whose opening
-turn was cut by the account is followed by one of at most half its size, down to none. Under 1,000 tokens of room no turn is given,
-and the note ahead of the message says that earlier words are kept but not shown. What this cannot promise: a turn that
+turn was cut by the account is followed by one of at most half its size, down to none. Under 1,000 tokens
+of room no turn is given, and the note ahead of the message says that earlier words are kept but not shown. What this cannot promise: a turn that
 calls many tools can still outgrow a small account; it is then cut, and says `rollover: true`.
 
 **The floor.** A session is never replaced for its size before it has grown `minGrowthTokens` (8,000) past its prompt
@@ -95,22 +95,25 @@ processes would still lack is delivery: a message one of them takes for a sessio
 
 ## Answers and events
 
-- `rolled: true` beside `created: true` in the answer of a message that opened a session in place of a spent one;
-  (or in place of one that had ended); `rolled: false` on every other answer to a conversation's message; absent for a thread that did not opt in.
+- `rolled: true` beside `created: true` in the answer of a message that opened a session in place of a spent one (or of
+  one that had ended); `rolled: false` on every other answer to a conversation's message; absent for a thread that did
+  not opt in.
   `previousSessionId` names the replaced session. A retry of the same `commandId` gives the same answer.
 - `rollover: true` in the payload value of `turn.failed` (`payload.value.rollover`, beside `commandId` and `code`) when
   the session's account cut the turn short. **This field is the signal, never `code`:** the codes of a cut are many and
-  may change. Send the same message once more under `<commandId>~2`; it is answered in a new session. If that one fails too, with or without the field, say the ordinary failure line. An empty credit
-  balance is not a cut and does not carry the field.
+  may change. Send the same message once more under `<commandId>~2`; it is answered in a new session.
+  If that one fails too, with or without the field, say the ordinary failure line. An empty credit balance is not a cut
+  and does not carry the field.
 - `spend_limit_reached`: HTTP 409, `{code, error, limit, spent, resetsAt}`. Nothing is recorded, so the same
   `commandId` may be sent again. It can come only when `CHOREOGRAPH_CONVERSATION_DAILY_TOKENS` is set. The day is UTC.
   It counts what the budget ledgers have settled: a call still running is not in it, so a day can end one turn over.
 - `conversation_busy`: HTTP 503. Only after a withdrawal, when the running turn did not end within the wait. Retry.
 - **After a crash** no event names the message: its session's stream says `runtime.fault`, some 20 s after Compute is
-  back, and may end in `session.faulted`. Send the same `commandId` again. The answer is 200 with `duplicate: true` and `command: {state: "failed", rollover: true}`: Compute
-  has recorded the message as cut, and it is to be sent once more under `<commandId>~2`, as above. Until the fault
+  back, and may end in `session.faulted`. Send the same `commandId` again.
+  The answer is 200 with `duplicate: true` and `command: {state: "failed", rollover: true}`: Compute has recorded the message as cut, and it is to be sent once more under `<commandId>~2`, as above. Until the fault
   is known the retry still says `delivered`. The session is not grown again to answer it: it is replaced before the next
-  message. (Other work queued in it wakes it instead; then it answers for itself, and the retry says `delivered`.) The answer for a message the account cut says the same.
+  message. (Other work queued in it wakes it instead; then it answers for itself, and the retry says `delivered`.)
+  The answer to a retry of a message the account cut says the same.
 - **`session_ended`**, HTTP 409: a conversation's message does not meet it in ordinary use, since Compute gives it to
   the next session itself. It comes after 30 s to a caller who may not open that session (not the session's owner), and
   at once, with nothing recorded, to a command sent straight to a replaced session's `/commands` or `/steer`. Send the
