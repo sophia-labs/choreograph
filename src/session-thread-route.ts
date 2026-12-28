@@ -59,6 +59,8 @@ export interface SessionThreadRouteDeps {
 	readonly callerIsOwner: boolean;
 	/** Whether the host can receive the owner's proof at all (`CHOREOGRAPH_GATEWAY_HUMAN_DELEGATION_SECRET` set). */
 	readonly ownerProofConfigured: boolean;
+	/** End the body of a session whose cancellation is recorded. */
+	readonly endSessionBody: (sessionId: string, reason: string) => Promise<void>;
 	readonly now?: () => number;
 	readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -610,7 +612,12 @@ async function endSession(
 	await deps.dispatch(cancel, response);
 	const answer = response.captured();
 	// 409: it is ending already, by another cause.
-	return answer.status >= 400 && answer.status !== 409 ? answer : undefined;
+	if (answer.status >= 400 && answer.status !== 409) return answer;
+	// The person does not wait for the old body to go: the intent above is durable, and a restart leaves no body.
+	void deps.endSessionBody(sessionId, "the conversation goes on in a new session").catch((error) => {
+		console.error(`[conversation] the body of replaced session ${sessionId} did not end: ${String(error)}`);
+	});
+	return undefined;
 }
 
 /** What a conversation's new session opens on, compiled from Compute's own rows. */
@@ -689,6 +696,10 @@ async function createThreadSession(
 			? await endSession(request, deps, continued.previous, continued.reason)
 			: undefined;
 		if (refused) return abandon(refused);
+		// Test seam: hold a rollover between the old session's end and the new one, so a test can kill Compute exactly
+		// there (never set in a release).
+		const heldMs = Number(process.env.CHOREOGRAPH_TEST_ROLLOVER_DELAY_MS);
+		if (continued.reason && heldMs > 0) await new Promise((resolve) => setTimeout(resolve, heldMs));
 		conversation = await conversationSpec(deps, key, message, continued.settings);
 	}
 	const modeIri = message.modeIri ?? conversation?.modeIri;

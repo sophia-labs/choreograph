@@ -125,7 +125,9 @@ export function conversationRollReason(
 	if (use.turns.limit !== null && use.turns.used >= use.turns.limit) return "turns";
 	if (use.account?.exhausted) return "account";
 	if (use.lastCall) {
-		const next = use.lastCall.estimatedInputTokens + messageTokens + settings.outputReserveTokens;
+		// The next prompt holds the last one, so it is at least what the provider counted for that.
+		const last = Math.max(use.lastCall.estimatedInputTokens, use.lastCall.reportedTokens);
+		const next = last + messageTokens + settings.outputReserveTokens;
 		if (use.account && use.account.remainingTokens < next) return "account";
 		const context = use.lastCall.reportedTokens || use.lastCall.estimatedInputTokens;
 		if (context > rollAt(settings, use.contextWindow)) return "context";
@@ -135,11 +137,14 @@ export function conversationRollReason(
 
 // ── Entries and stretches ───────────────────────────────────────────────────
 
-export type ConversationEntryKind = "said" | "context" | "answered" | "cut" | "withdrawn";
+export type ConversationEntryKind = "said" | "context" | "did" | "answered" | "cut" | "withdrawn";
 
 export interface ConversationEntry {
 	readonly ordinal: number;
-	/** `said:<commandId>`, `context:<eventId>`, `answered:<commandId>`, `cut:<commandId>`: derived, never minted. */
+	/**
+	 * `said:<commandId>`, `context:<eventId>`, `did:<commandId>:<n>`, `answered:<commandId>`, `cut:<commandId>`: derived,
+	 * never minted.
+	 */
 	readonly entryId: string;
 	readonly kind: ConversationEntryKind;
 	readonly clientId: string | null;
@@ -153,6 +158,26 @@ export interface ConversationEntry {
 	readonly at: number;
 	/** Who was in the room, as the caller said; null when it did not say. */
 	readonly members: readonly string[] | null;
+	/** A `did`: the tool she used, and whether it succeeded. `text` is what she used it on, never what it returned. */
+	readonly tool?: string | null;
+	readonly ok?: boolean | null;
+}
+
+const DEEDS: ReadonlyArray<readonly [RegExp, string]> = [
+	[/^(write_document|create_document(_once)?)$/, "wrote the page"],
+	[/^(edit_block_text|update_blocks|insert_blocks|delete_blocks)$/, "edited the page"],
+	[/^(delete|delete_document)$/, "deleted"],
+	[/^read_(document|blocks)$/, "read the page"],
+	[/^(remember|remember_batch)$/, "kept a memory"],
+	[/^(search_|semantic_search|recall|sparql_query|query_)/, "searched the graph"],
+];
+
+/** One thing she did, as one line of her own turn: `[you wrote the page glossary/maresia]`. Never the tool's output. */
+export function didLine(entry: Pick<ConversationEntry, "tool" | "ok" | "text">): string {
+	const tool = entry.tool ?? "a tool";
+	const deed = DEEDS.find(([name]) => name.test(tool))?.[1] ?? `used ${tool}`;
+	const on = !entry.text ? "" : deed === "searched the graph" ? ` for "${entry.text}"` : ` ${entry.text}`;
+	return `[you ${deed}${on}${entry.ok === false ? ": failed" : ""}]`;
 }
 
 export type ConversationStretchState = "due" | "written" | "quiet" | "refused";
@@ -277,6 +302,7 @@ export const SECOND_TRY_SUFFIX = "~2";
 interface Exchange {
 	readonly commandId: string;
 	readonly context: ConversationEntry[];
+	readonly did: ConversationEntry[];
 	said?: ConversationEntry;
 	end?: ConversationEntry;
 }
@@ -286,17 +312,20 @@ function exchangesOf(entries: readonly ConversationEntry[], openingCommandId: st
 	for (const entry of [...entries].sort((a, b) => a.ordinal - b.ordinal)) {
 		let exchange = byCommand.get(entry.commandId);
 		if (!exchange) {
-			exchange = { commandId: entry.commandId, context: [] };
+			exchange = { commandId: entry.commandId, context: [], did: [] };
 			byCommand.set(entry.commandId, exchange);
 		}
 		if (entry.kind === "answered" || entry.kind === "cut") exchange.end = entry;
+		else if (entry.kind === "did") exchange.did.push(entry);
 		else if (entry.kind === "context" || entry.entryId.startsWith("context:")) exchange.context.push(entry);
 		else exchange.said = entry;
 	}
 	byCommand.delete(openingCommandId);
 	return [...byCommand.values()].filter((exchange) => {
 		if (!exchange.said) return false;
-		// A cut try is told once: by the try that followed it, or by the message being sent again now.
+		// A cut try is told once: by the try that followed it, or by the message being sent again now. One that did
+		// something is kept: what it did stands.
+		if (exchange.did.length > 0) return true;
 		const again = `${exchange.commandId}${SECOND_TRY_SUFFIX}`;
 		return !(exchange.end?.kind === "cut" && (byCommand.has(again) || again === openingCommandId));
 	});
@@ -326,9 +355,9 @@ function askedText(exchange: Exchange): string {
 }
 
 function answeredText(exchange: Exchange): string {
-	if (exchange.end?.kind !== "answered") return NO_ANSWER;
 	// An answer of nothing was said as this marker (the completion contract in `worker.ts`).
-	return exchange.end.text || "<no-reply/>";
+	const words = exchange.end?.kind === "answered" ? exchange.end.text || "<no-reply/>" : NO_ANSWER;
+	return exchange.did.length > 0 ? `${exchange.did.map(didLine).join("\n")}\n\n${words}` : words;
 }
 
 /** Keep a text's two ends within `limit` bytes, and say what is missing. */
@@ -431,7 +460,7 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 	});
 	const ids = (some: readonly Item[]): string[] =>
 		some.flatMap(({ exchange }) =>
-			[...exchange.context, exchange.said, exchange.end].flatMap((entry) => (entry ? [entry.entryId] : [])),
+			[...exchange.context, exchange.said, ...exchange.did, exchange.end].flatMap((entry) => (entry ? [entry.entryId] : [])),
 		);
 	return {
 		window: { schema: "choreograph.opening-window.v1", turns },

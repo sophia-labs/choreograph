@@ -2981,6 +2981,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		const deps: SessionThreadRouteDeps = {
 			runtime: ctx.runtime,
 			dispatch: (inner, innerResponse) => routeRequest(inner, innerResponse, ctx),
+			endSessionBody: (sessionId, reason) => ctx.spawner.endCancelledAgentSessionBody(sessionId, reason),
 			ownerUserId,
 			...(address ? { address } : {}),
 			callerIsOwner: caller.authMethod === "owner",

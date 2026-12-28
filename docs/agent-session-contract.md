@@ -118,6 +118,7 @@ there is none, and sends the message to it.
 | `modeIri` | no | a mode for the agent (definition agents only; section 3.4) |
 | `budget` | no | the thread's budget, honoured only when this call creates the session (section 6) |
 | `kind` | no | `"prompt"` or `"chime"`; default: `"prompt"` when `clientId` is the session's driver or the call creates the session, `"chime"` otherwise (section 5) |
+| `conversation` | no | `{"continues": true, "members"?: [id, at most 500]}`: the thread outlives its sessions (section 6.1). Kept with the thread; `members` is who is in the room now |
 | `graphId` | no | only for a caller that is not the door (a test on Compute's own port); when the door names a graph, a different `graphId` is 403 `graph_binding_mismatch` |
 
 ### Answer
@@ -196,6 +197,9 @@ message) is not an end.
 | 409 | `command_conflict` | see 3.1 |
 | 409 | `budget_exhausted` | the thread's turns are spent (section 6); the stream also gets `budget.exhausted` |
 | 409 | `session_ended` | never from this route for an ended session (it makes a new one); from the command route (section 4) only |
+| 409 | `spend_limit_reached` | a continuing conversation, and only when a daily limit is configured (section 6.1); nothing is recorded |
+| 503 | `conversation_busy` | a continuing conversation whose session must be replaced after a withdrawal still runs a turn; send again |
+| 503 | `conversation_settings_invalid` | a `CHOREOGRAPH_CONVERSATION_*` value is not a positive number |
 | 422 | `mode_denied` | `modeIri` is not a mode this agent may use, or `modeIri` given for the built-in |
 | 503 | `session_start_failed` | the workflow did not produce a session within 30 s; `error` says why |
 | 4xx/5xx | the invocation's own code | a refusal from the agent's workflow at creation (e.g. 503 `runtime_unavailable`, 402 credit refusals), passed through unchanged |
@@ -331,6 +335,27 @@ changed: `budget` there is the full account `{limit, spent, reserved, remaining,
 revision}` with each a vector `{turns, wallTimeMs, tokens, costUsdMicros, artifactBytes}`, turns
 there being model calls; new: `thread: {turns: {limit, used}}` beside it).
 
+### 6.1 A conversation that outlives its sessions (new, 2026-12-28)
+
+A thread whose messages carry `conversation: {"continues": true}` does not end at its budget. Its budget is then the
+size of one session. Before a message is taken, Compute replaces the session when its turns are used, its account is
+exhausted or cannot admit the last prompt with this message and an answer, its last prompt passed `rollAtTokens`, a
+turn of it was cut short by the account, or the body's own library (pi) summarised it. In the same call it ends the
+old session for good, body included, and opens the next under the same thread key with the message as its first.
+
+- The answer says `rolled: true` beside `created: true`, and `previousSessionId`. A retry says the same.
+- The new session opens on turns compiled from Compute's own record of the thread: how it began, older words as far as
+  they fit, the newest word for word, what she did as one line each (`[you wrote the page ...]`), never a tool's output.
+- The driver, the budget and the mode carry over when the message does not name them.
+- An answer on its way is never cut off: the rollover waits for the running turn (20 s by default); if the turn outlasts
+  that, the message goes to the old session and the next one tries again.
+- A turn the account cuts short fails as before, with `rollover: true` beside its `code`. Send the message once more
+  under `<commandId>~2`.
+- `CHOREOGRAPH_CONVERSATION_DAILY_TOKENS`, when set, is the most one conversation may spend in a UTC day.
+
+A thread that never sends the field behaves exactly as the rest of this section says. Tables, settings and the
+compiler: `docs/conversation-window-contract.md`.
+
 ## 7. Events: `GET /api/agent-sessions/:sessionId/events` (exists, changed)
 
 Two forms, same events:
@@ -377,7 +402,7 @@ body reports, marked B; host events have their fields directly in `payload`, mar
 | `turn.started` / `turn.completed` | B | `{turn, commandId, model, provider}` (`turn` counts model calls within the message) | exists, changed (per message) |
 | `message.delta` | B | `{delta}` | exists |
 | `message.completed` | B | `{output, outcome, outcomeSource, commandId, model, provider, usage}` | exists, changed (`outcome` new) |
-| `turn.failed` | B | `{message, code, commandId, usage}` | exists, changed (`code` new) |
+| `turn.failed` | B | `{message, code, commandId, usage, rollover?}` | exists, changed (`code` new; `rollover: true` only in a continuing conversation, section 6.1) |
 | `budget.exhausted` | B or H | `{commandId, code: "budget_exhausted", dimension, output?, turns?, usage?}`; `dimension` is `"turns"` (H, the thread's turns, refused at submission) or `"message_turns"` (B, a message reached its per-message limit; `output` is the partial answer and no `message.completed` follows) | exists, changed |
 | `runtime.passivated` / `runtime.bound` | H | `{generation, ...}` | exists |
 

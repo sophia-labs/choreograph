@@ -16,6 +16,7 @@ import {
 	type ConversationStretch,
 	closeOpenRun,
 	conversationSettings,
+	didLine,
 	sizeOf,
 } from "../agent-runtime/conversation-window.js";
 import {
@@ -47,7 +48,7 @@ export const CONVERSATION_SCHEMA: readonly string[] = [
 		${KEY_COLUMNS},
 		ordinal      INTEGER NOT NULL,
 		entry_id     TEXT NOT NULL,
-		kind         TEXT NOT NULL CHECK (kind IN ('said', 'context', 'answered', 'cut', 'withdrawn')),
+		kind         TEXT NOT NULL CHECK (kind IN ('said', 'context', 'did', 'answered', 'cut', 'withdrawn')),
 		client_id    TEXT,
 		speaker_json TEXT,
 		message_kind TEXT CHECK (message_kind IN ('prompt', 'chime')),
@@ -58,6 +59,8 @@ export const CONVERSATION_SCHEMA: readonly string[] = [
 		size         INTEGER NOT NULL,
 		at           INTEGER NOT NULL,
 		members_json TEXT,
+		tool         TEXT,
+		ok           INTEGER CHECK (ok IN (0, 1)),
 		PRIMARY KEY (${KEY}, entry_id),
 		UNIQUE (${KEY}, ordinal)
 	)`,
@@ -146,6 +149,7 @@ function rowToEntry(row: Row): ConversationEntry {
 		size: Number(row.size),
 		at: Number(row.at),
 		members: row.members_json == null ? null : JSON.parse(String(row.members_json)),
+		...(row.tool == null ? {} : { tool: String(row.tool), ok: Number(row.ok) === 1 }),
 	};
 }
 
@@ -184,15 +188,17 @@ interface NewEntry {
 	readonly messageKind?: SessionThreadMessageKind;
 	readonly eventId?: string;
 	readonly members?: readonly string[];
+	readonly tool?: string;
+	readonly ok?: boolean;
 }
 
-async function appendEntryTx(tx: Tx, session: ConversationSessionRow, entry: NewEntry): Promise<void> {
+export async function appendEntryTx(tx: Tx, session: ConversationSessionRow, entry: NewEntry): Promise<void> {
 	const key = keyArgs(session.key);
 	await tx.execute({
 		sql: `INSERT INTO conversation_entries
 		        (${KEY}, ordinal, entry_id, kind, client_id, speaker_json, message_kind, event_id, command_id, session_id,
-		         text, size, at, members_json)
-		      SELECT ?, ?, ?, ?, COALESCE(MAX(ordinal), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		         text, size, at, members_json, tool, ok)
+		      SELECT ?, ?, ?, ?, COALESCE(MAX(ordinal), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		        FROM conversation_entries WHERE ${WHERE_KEY}
 		      ON CONFLICT DO NOTHING`,
 		args: [
@@ -206,9 +212,11 @@ async function appendEntryTx(tx: Tx, session: ConversationSessionRow, entry: New
 			entry.commandId,
 			session.sessionId,
 			entry.text,
-			sizeOf(entry.text),
+			sizeOf(entry.tool ? didLine(entry as Required<NewEntry>) : entry.text),
 			entry.at,
 			entry.members ? canonicalJson(entry.members) : null,
+			entry.tool ?? null,
+			entry.ok === undefined ? null : entry.ok ? 1 : 0,
 			...key,
 		],
 	});
@@ -321,7 +329,62 @@ const RECORDED = new Set([
 	"turn.failed",
 	"budget.exhausted",
 	"compaction.completed",
+	"tool.completed",
+	"tool.failed",
 ]);
+
+/** The tools a turn ends with: her answer, not something she did. */
+const ENDING_TOOLS = new Set(["done", "submit"]);
+
+/**
+ * One tool call of the running turn, from the session's own events (`tool.completed`, `tool.failed`). They name the tool
+ * and, for a write, its targets, and carry neither the command nor the call's id nor its arguments
+ * (`session-event-mirror.ts`): the command is the last `turn.started`'s, and the entry is numbered within it. A failed
+ * write names its target only on its `tool.started`, taken when that tool was started once in the turn, never guessed.
+ */
+async function recordDidTx(
+	tx: Tx,
+	session: ConversationSessionRow,
+	value: Record<string, unknown>,
+	ok: boolean,
+	at: number,
+): Promise<void> {
+	const tool = String(value.tool ?? "");
+	if (!tool || ENDING_TOOLS.has(tool)) return;
+	const turn = await tx.execute({
+		sql: `SELECT seq, json_extract(payload_json, '$.value.commandId') AS command_id FROM agent_session_events
+		       WHERE session_id = ? AND type = 'turn.started' ORDER BY seq DESC LIMIT 1`,
+		args: [session.sessionId],
+	});
+	const commandId = turn.rows[0]?.command_id;
+	if (typeof commandId !== "string") return;
+	let targets = value.targets;
+	if (!Array.isArray(targets)) {
+		const started = await tx.execute({
+			sql: `SELECT json_extract(payload_json, '$.value.targets') AS targets FROM agent_session_events
+			       WHERE session_id = ? AND type = 'tool.started' AND seq > ? AND json_extract(payload_json, '$.value.tool') = ?`,
+			args: [session.sessionId, Number(turn.rows[0]?.seq), tool],
+		});
+		const only = started.rows.length === 1 ? started.rows[0]?.targets : null;
+		targets = typeof only === "string" ? JSON.parse(only) : [];
+	}
+	const [first, ...others] = targets as Array<{ id?: string; documentId?: string; title?: string }>;
+	const name = first ? String(first.title ?? first.documentId ?? first.id ?? "") : "";
+	const seen = await tx.execute({
+		sql: `SELECT COUNT(*) AS n FROM conversation_entries WHERE ${WHERE_KEY} AND command_id = ? AND kind = 'did'`,
+		args: [...keyArgs(session.key), commandId],
+	});
+	const more = new Set(others.map((target) => target.title ?? target.documentId ?? target.id)).size;
+	await appendEntryTx(tx, session, {
+		entryId: `did:${commandId}:${Number(seen.rows[0]?.n ?? 0) + 1}`,
+		kind: "did",
+		commandId,
+		text: `${name.replace(/[\s[\]"]+/g, " ").trim().slice(0, 100)}${name && more > 1 ? ` and ${more - 1} more` : ""}`,
+		at,
+		tool,
+		ok,
+	});
+}
 
 /** The session's own account refused or overran a call; a person's empty credit balance is another matter. */
 function cutByAccount(message: string): boolean {
@@ -347,6 +410,10 @@ export async function recordConversationEventTx(
 	if (event.type === "compaction.completed") {
 		// pi summarised the session in its own words: the next window is compiled from ours, and the summary is dropped.
 		if (value.aborted !== true) await markTx(tx, sessionId, "compacted");
+		return event.payload;
+	}
+	if (event.type === "tool.completed" || event.type === "tool.failed") {
+		await recordDidTx(tx, session, value, event.type === "tool.completed", event.ts);
 		return event.payload;
 	}
 	if (!commandId) return event.payload;
@@ -474,6 +541,16 @@ export class ConversationStore {
 			args: [sessionId],
 		});
 		return found.rows.length > 0;
+	}
+
+	/** The generation of a session's newest body, or null when it never had one. */
+	async latestGeneration(sessionId: string): Promise<number | null> {
+		const found = await this.read({
+			sql: "SELECT MAX(generation) AS generation FROM agent_materializations WHERE session_id = ?",
+			args: [sessionId],
+		});
+		const generation = found.rows[0]?.generation;
+		return generation == null ? null : Number(generation);
 	}
 
 	/** A session's last settled model call. */

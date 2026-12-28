@@ -5788,6 +5788,16 @@ export class SandboxSpawner {
 		};
 	}
 
+	/**
+	 * End the body of a Session whose cancellation is already recorded. The cancel route records the intent and marks
+	 * the Session closing; for a Session that is no one's child nothing else ends its body until it falls idle.
+	 */
+	async endCancelledAgentSessionBody(sessionId: string, reason: string): Promise<void> {
+		const generation = await this.workflowRuntime?.conversations.latestGeneration(sessionId);
+		if (generation === undefined || generation === null) return;
+		await this.cancelLiveAgentMaterialization(sessionId, generation, reason);
+	}
+
 	private async cancelLiveAgentMaterialization(sessionId: string, generation: number, reason: string): Promise<void> {
 		if (!this.workflowRuntime) throw new Error("Hosted child cancellation requires the workflow runtime");
 		const materialization = await this.workflowRuntime.readAgentMaterialization(sessionId, generation);

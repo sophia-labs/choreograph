@@ -17,7 +17,7 @@ Every table starts with the key: `graph_owner_principal, graph_id, agent_key, th
 
 | Table | Columns after the key | Unique on |
 |---|---|---|
-| `conversation_entries` | `ordinal` (0, 1, ... per key), `entry_id`, `kind` (`said` `context` `answered` `cut` `withdrawn`), `client_id`, `speaker_json`, `message_kind` (`prompt` `chime`), `event_id`, `command_id`, `session_id`, `text`, `size` (UTF-8 bytes), `at` (ms), `members_json` | (key, `entry_id`), (key, `ordinal`) |
+| `conversation_entries` | `ordinal` (0, 1, ... per key), `entry_id`, `kind` (`said` `context` `did` `answered` `cut` `withdrawn`), `client_id`, `speaker_json`, `message_kind` (`prompt` `chime`), `event_id`, `command_id`, `session_id`, `text`, `size` (UTF-8 bytes), `at` (ms), `members_json`, `tool`, `ok` (0, 1) | (key, `entry_id`), (key, `ordinal`) |
 | `conversation_stretches` | `number`, `first_entry_id`, `first_ordinal`, `last_entry_id`, `last_ordinal`, `size`, `state` (`due` `written` `quiet` `refused`), `tries`, `closed_at` | (key, `first_entry_id`), (key, `number`) |
 | `conversation_recollections` | `id`, `level`, `text`, `first_entry_id`, `last_entry_id`, `source_ids_json`, `room`, `members_json`, `model`, `request_digest`, `request_json`, `stop_reason`, `state` (`kept` `stale`), `created_at` | (key, `id`) |
 | `conversation_sessions` | `session_id`, `opening_command_id`, `mode_iri`, `context_window`, `roll_mark` (`cut` `compacted` `withdrawn`, or the reason it was replaced), `opened_at` | (`session_id`) |
@@ -25,9 +25,16 @@ Every table starts with the key: `graph_owner_principal, graph_id, agent_key, th
 The fourth table is an addition to the plan: it says which conversation a session belongs to, that the key opted in,
 and that a session is to be replaced.
 
-- Entry ids are derived: `said:<commandId>`, `context:<eventId>`, `answered:<commandId>`, `cut:<commandId>`. An entry is
+- Entry ids are derived: `said:<commandId>`, `context:<eventId>`, `did:<commandId>:<n>`, `answered:<commandId>`,
+  `cut:<commandId>`. An entry is
   written in the transaction of the session event it records (`command.accepted`, the opening of the session,
-  `message.completed`, `turn.failed`, `budget.exhausted`, `command.cancelled`).
+  `message.completed`, `turn.failed`, `budget.exhausted`, `command.cancelled`, `tool.completed`, `tool.failed`).
+- `did` is one tool call of a turn: `tool`, `ok`, and in `text` what it was used on, at most about 120 characters; never
+  what it returned. `didLine(entry)` renders it as one line of her own turn, ahead of her words:
+  `[you wrote the page glossary/maresia]`, `[you searched the graph: failed]`. The body's ending tools (`done`, `submit`)
+  are not deeds. The events carry targets for writes only and no arguments, so a search's words and a read page's name
+  are not known: the line says only that she searched or read. `<n>` counts the calls of that command, since the events
+  carry no call id. P2's recollecting request should show these lines too.
 - `cut` is any turn that ended with no answer; its `text` is the failure's code.
 - `answered` with an empty text is a turn that chose to say nothing.
 - **P2:** every stretch is closed `due`, a short one too: whether it is quiet is decided when it is written. P1 never
@@ -57,7 +64,7 @@ window, so the window depends on rows alone.
 ## Answers and events
 
 - `rolled: true` beside `created: true` in the answer of a message that opened a session in place of a spent one;
-  `rolled: false` on every other answer to a conversation's message; absent for a thread that did not opt in.
+  (or in place of one that had ended); `rolled: false` on every other answer to a conversation's message; absent for a thread that did not opt in.
   `previousSessionId` names the replaced session. A retry of the same `commandId` gives the same answer.
 - `rollover: true` in the payload value of `turn.failed` (`payload.value.rollover`, beside `commandId` and `code`) when
   the session's account cut the turn short. Send the same message once more under `<commandId>~2`; it is answered in a
