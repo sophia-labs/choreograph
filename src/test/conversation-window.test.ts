@@ -309,7 +309,9 @@ describe("the conversation's record in the store", () => {
 		assert.equal(await store.conversations.awaitsAnswer("lost"), false);
 		assert.equal(await store.conversations.awaitsAnswer("second"), true);
 		assert.equal(await store.conversations.closeForRollover("second", "turns", 2), false);
-		await inTx((tx) => answer(tx, "second", "hi"));
+		await inTx(async (tx) => {
+			await answer(tx, "second", "hi");
+		});
 		assert.equal(await store.conversations.closeForRollover("second", "turns", 2), true);
 	});
 
