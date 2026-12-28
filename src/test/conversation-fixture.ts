@@ -60,7 +60,15 @@ export class ComputeUnderTest {
 
 	constructor(readonly env: Record<string, string>) {}
 
-	async start(extra: Record<string, string> = {}): Promise<void> {
+	/** A second Compute on this one's data. */
+	beside(): ComputeUnderTest {
+		const second = new ComputeUnderTest(this.env);
+		rmSync(second.dataDir, { recursive: true, force: true });
+		return Object.assign(second, { dataDir: this.dataDir, captureDir: this.captureDir });
+	}
+
+	/** `holds`: `"<point> <commandId>"` to milliseconds (`conversation-host.ts`). */
+	async start(extra: Record<string, string> = {}, holds?: Record<string, number>): Promise<void> {
 		if (!this.cell.url) {
 			// The body asks for these by name before it speaks; no scripted model here calls one.
 			this.cell.tools = [
@@ -74,30 +82,35 @@ export class ComputeUnderTest {
 		}
 		const port = await freePort();
 		this.base = `http://127.0.0.1:${port}`;
-		const child = spawn(process.execPath, ["--import", "tsx", "src/orchestrator.ts"], {
-			cwd: ROOT,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: {
-				PATH: process.env.PATH,
-				HOME: process.env.HOME,
-				...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
-				PORT: String(port),
-				DATA_DIR: this.dataDir,
-				CHOREOGRAPH_SANDBOX_MODE: "local-native",
-				CHOREOGRAPH_BIND_HOST: "127.0.0.1",
-				OTEL_SDK_DISABLED: "true",
-				BILLING_FEE_BPS: "0",
-				MNEMOSYNE_INTERNAL_SERVICE_SECRET: this.secret,
-				MNEMOSYNE_MCP_URL: this.cell.url,
-				MNEMOSYNE_MCP_ACCESS_TOKEN: "cell-access-token",
-				CHOREOGRAPH_LOCAL_AGENT_DEFAULTS: "1",
-				CHOREOGRAPH_WORKSPACE_CHAT_MODEL: "mock:text",
-				SOPHIA_AGENT_RUNTIME_ENTRYPOINT: join(ROOT, "packages/agent-body/src/main.ts"),
-				CHOREOGRAPH_INFERENCE_CAPTURE_DIR: this.captureDir,
-				...this.env,
-				...extra,
+		const child = spawn(
+			process.execPath,
+			["--import", "tsx", holds ? "src/test/conversation-host.ts" : "src/orchestrator.ts"],
+			{
+				cwd: ROOT,
+				stdio: ["ignore", "pipe", "pipe"],
+				env: {
+					PATH: process.env.PATH,
+					HOME: process.env.HOME,
+					...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+					PORT: String(port),
+					DATA_DIR: this.dataDir,
+					CHOREOGRAPH_SANDBOX_MODE: "local-native",
+					CHOREOGRAPH_BIND_HOST: "127.0.0.1",
+					OTEL_SDK_DISABLED: "true",
+					BILLING_FEE_BPS: "0",
+					MNEMOSYNE_INTERNAL_SERVICE_SECRET: this.secret,
+					MNEMOSYNE_MCP_URL: this.cell.url,
+					MNEMOSYNE_MCP_ACCESS_TOKEN: "cell-access-token",
+					CHOREOGRAPH_LOCAL_AGENT_DEFAULTS: "1",
+					CHOREOGRAPH_WORKSPACE_CHAT_MODEL: "mock:text",
+					SOPHIA_AGENT_RUNTIME_ENTRYPOINT: join(ROOT, "packages/agent-body/src/main.ts"),
+					CHOREOGRAPH_INFERENCE_CAPTURE_DIR: this.captureDir,
+					...this.env,
+					...extra,
+					...(holds ? { CONVERSATION_TEST_HOLDS: JSON.stringify(holds) } : {}),
+				},
 			},
-		});
+		);
 		this.child = child;
 		const keep = (chunk: unknown) => {
 			this.log = (this.log + String(chunk)).slice(-200_000);
@@ -125,6 +138,11 @@ export class ComputeUnderTest {
 		const late = setTimeout(() => child.kill("SIGKILL"), 15_000);
 		await ended;
 		clearTimeout(late);
+	}
+
+	/** End what a Compute started by `beside` has of its own. */
+	closeCell(): Promise<unknown> {
+		return this.cell.stop();
 	}
 
 	async close(): Promise<void> {

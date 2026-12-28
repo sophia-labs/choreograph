@@ -14,14 +14,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { canonicalJson } from "@sophia-labs/canonical-json";
 import {
 	ASSUMED_CONTEXT_WINDOW,
+	type ConversationOverhead,
 	type ConversationRollReason,
 	type ConversationSettings,
 	compileConversationWindow,
 	conversationRollReason,
 	conversationSettings,
 	openingNote,
-	rollAt,
 	sizeOf,
+	windowRoom,
 } from "./agent-runtime/conversation-window.js";
 import {
 	isSessionThreadIdentifier,
@@ -47,6 +48,14 @@ const DOMAIN_AGENT_WORKFLOW_NAME = "domain-agent-activity-loop-v1";
 const SESSION_START_WAIT_MS = 30_000;
 const POLL_MS = 100;
 
+/**
+ * Where a conversation's message can be held: before its spent session is closed, once that one has ended and before
+ * the next is opened, once the next exists and before the thread is bound to it, and before a message goes on to the
+ * session there is.
+ */
+export type ConversationHoldPoint = "closing" | "opening" | "binding" | "continuing";
+export type ConversationHold = (point: ConversationHoldPoint, commandId: string) => Promise<void>;
+
 export interface SessionThreadRouteDeps {
 	readonly runtime: WorkflowRuntimeStore;
 	/** The host's own router: the invocation and commands routes are reached through it, in process. */
@@ -61,6 +70,8 @@ export interface SessionThreadRouteDeps {
 	readonly ownerProofConfigured: boolean;
 	/** End the body of a session whose cancellation is recorded. */
 	readonly endSessionBody: (sessionId: string, reason: string) => Promise<void>;
+	/** For tests: hold one message's handling at a named point. A host never gives one. */
+	readonly hold?: ConversationHold;
 	readonly now?: () => number;
 	readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -290,6 +301,8 @@ async function answerFor(
 	const sessions = await deps.runtime.conversations.listSessions(key);
 	const at = sessions.findIndex((candidate) => candidate.sessionId === input.sessionId);
 	const replaced = input.opening && at > 0 ? sessions[at - 1]?.sessionId : undefined;
+	// Its turn was cut short, by the account or by a crash: a second try is answered in a new session.
+	const again = at >= 0 && (await deps.runtime.conversations.mayTryAgain(key, input.commandId));
 	return {
 		status: input.duplicate ? 200 : 202,
 		body: {
@@ -301,7 +314,10 @@ async function answerFor(
 			command: {
 				commandId: input.commandId,
 				kind: input.kind,
-				state: await commandStateOf(deps.runtime, input.sessionId, input.commandId, input.opening),
+				state: again
+					? "failed"
+					: await commandStateOf(deps.runtime, input.sessionId, input.commandId, input.opening),
+				...(again ? { rollover: true } : {}),
 			},
 			agent: identity.agent,
 			mode: identity.mode,
@@ -393,6 +409,8 @@ async function settleThreadMessage(
 ): Promise<Answer> {
 	const definitionAgent = "definitionDocumentId" in message.agent;
 	const now = deps.now ?? Date.now;
+	const pause = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	let refusedSince: number | undefined;
 
 	for (let attempt = 0; attempt < 600; attempt += 1) {
 		// Rule 2: a commandId the thread already holds is a retry, answered as it stands.
@@ -420,6 +438,10 @@ async function settleThreadMessage(
 			if (!sessionId) {
 				return fault(503, "session_start_failed", "the creating message's session did not start");
 			}
+			if (settings) {
+				// Whatever its session will never answer, the record says is cut, and so does this answer.
+				await settleLostTurns(deps, await deps.runtime.readSessionThread(key), sessionId, message);
+			}
 			return answerFor(deps, key, {
 				commandId: message.commandId,
 				kind: known.kind,
@@ -434,7 +456,7 @@ async function settleThreadMessage(
 		const startExpired = thread?.state === "starting" && (thread.claim_expires_at ?? 0) < now();
 		if (thread?.state === "starting" && !startExpired) {
 			// Rule 1: another call is creating this thread's session; wait for it, then continue it.
-			await (deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(POLL_MS);
+			await pause(POLL_MS);
 			continue;
 		}
 		if (settings) {
@@ -442,6 +464,7 @@ async function settleThreadMessage(
 			if (refused) return refused;
 		}
 		const ended = !thread || startExpired || liveness === "ended" || liveness === null;
+		if (settings && thread?.session_id) await settleLostTurns(deps, thread, thread.session_id, message);
 		let roll: ConversationRollReason | null = null;
 		if (settings && !ended) {
 			const due = await rolloverDue(deps, key, thread, message, settings);
@@ -461,9 +484,10 @@ async function settleThreadMessage(
 			}
 			// The person who started the thread drives it; an Agent never does (an Agent's mention starts a session whose
 			// driver is the person named, and its message is a chime).
-			// A conversation keeps its driver across its sessions, whoever speaks first in the new one.
+			// A conversation keeps its driver across its sessions, whoever speaks first in the new one and whomever the
+			// message names.
 			const inherited = settings && thread ? await driverOf(deps, thread) : undefined;
-			const driver = message.driver ?? inherited ?? message.clientId;
+			const driver = inherited ?? message.driver ?? message.clientId;
 			if (inherited && message.kind === "prompt" && driver !== message.clientId) {
 				return fault(409, "not_driver", "only the person who drives this conversation sends it a prompt");
 			}
@@ -477,6 +501,12 @@ async function settleThreadMessage(
 			const openingKind = inherited && message.kind === "chime" ? message.kind : openingKindOf(message, driver);
 			const budget =
 				message.budget ?? (settings ? (thread?.budget as SessionThreadBudgetV1 | undefined) : undefined);
+			if (roll) {
+				await deps.hold?.("closing", message.commandId);
+				// From here the old session takes nothing more. Something reached it since it was seen idle: look again.
+				const closed = await deps.runtime.conversations.closeForRollover(thread?.session_id as string, roll, now());
+				if (!closed) continue;
+			}
 			const claimed = await deps.runtime.claimSessionThreadStart(key, {
 				ownerUserId: deps.ownerUserId,
 				clientId: driver,
@@ -511,7 +541,18 @@ async function settleThreadMessage(
 				now(),
 			);
 		}
-		return continueThreadSession(request, deps, key, thread, message, settings !== undefined);
+		if (settings) await deps.hold?.("continuing", message.commandId);
+		const answer = await continueThreadSession(request, deps, key, thread, message, settings !== undefined);
+		if (settings && answer.body.code === "session_ended") {
+			// The session ended, or closed for a rollover, after it was looked at: this message is its successor's.
+			// Only one who may not open that successor meets the refusal for long, and is told so.
+			refusedSince ??= now();
+			if (now() - refusedSince < SESSION_START_WAIT_MS) {
+				await pause(POLL_MS);
+				continue;
+			}
+		}
+		return answer;
 	}
 	return fault(503, "session_start_failed", "the thread's session did not settle");
 }
@@ -539,6 +580,28 @@ async function spendLimitRefusal(
 	});
 }
 
+/** Whether this caller may end the conversation's session and open its next. */
+function mayReplace(
+	deps: SessionThreadRouteDeps,
+	thread: SessionThreadRecord,
+	message: SessionThreadMessageRequestV1,
+): boolean {
+	if (thread.owner_user_id !== deps.ownerUserId) return false;
+	return !("definitionDocumentId" in message.agent) || (deps.ownerProofConfigured && deps.callerIsOwner);
+}
+
+async function settleLostTurns(
+	deps: SessionThreadRouteDeps,
+	thread: SessionThreadRecord | null,
+	sessionId: string,
+	message: SessionThreadMessageRequestV1,
+): Promise<void> {
+	const ended = (await deps.runtime.readAgentSessionLiveness(sessionId)) === "ended";
+	// One who cannot open the next session leaves a faulted one as it is, to be grown again.
+	if (!ended && !(thread?.session_id === sessionId && mayReplace(deps, thread, message))) return;
+	await deps.runtime.conversations.settleLostTurns(sessionId, ended, (deps.now ?? Date.now)());
+}
+
 /**
  * Whether the bound session is done, once nothing runs in it: an answer on its way is never cut off by a rollover. A
  * turn that outlasts the wait keeps its session, and the message goes there (it would have waited behind that turn
@@ -555,13 +618,12 @@ async function rolloverDue(
 	const sessionId = thread.session_id as string;
 	const now = deps.now ?? Date.now;
 	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-	const messageTokens = sizeOf(message.text) + sizeOf(JSON.stringify(message.context ?? []));
+	const messageTokens = sizeOfMessage(message);
 	const until = now() + settings.rollWaitMs;
 	for (;;) {
 		const session = await runtime.conversations.readSession(sessionId);
 		// Only the session's owner may end it and open the next; anyone else is answered by the session there is.
-		if (!session || thread.owner_user_id !== deps.ownerUserId) return null;
-		if ("definitionDocumentId" in message.agent && !(deps.ownerProofConfigured && deps.callerIsOwner)) return null;
+		if (!session || !mayReplace(deps, thread, message)) return null;
 		const account = (await runtime.readAgentSessionBudgetSnapshot(sessionId))?.account;
 		const dimensions = ["turns", "wallTimeMs", "tokens", "costUsdMicros"] as const;
 		const reason = conversationRollReason(
@@ -578,12 +640,15 @@ async function rolloverDue(
 							remainingTokens: account.limit.tokens - account.spent.tokens - account.reserved.tokens,
 						}
 					: null,
-				lastCall: await runtime.conversations.lastCall(sessionId),
+				lastCall: await runtime.conversations.settledCall(sessionId, "last"),
+				overhead: await runtime.conversations.overheadOf(session),
 				contextWindow: session.contextWindow,
 			},
 			messageTokens,
 		);
 		if (!reason) return null;
+		// It ended while it was waited for: the message is refused there and comes round again.
+		if ((await runtime.readAgentSessionLiveness(sessionId)) === "ended") return null;
 		if (!(await runtime.conversations.awaitsAnswer(sessionId))) return { reason };
 		if (now() >= until) {
 			return reason === "withdrawn"
@@ -624,6 +689,10 @@ async function endSession(
 	return undefined;
 }
 
+function sizeOfMessage(message: SessionThreadMessageRequestV1): number {
+	return sizeOf(message.text) + sizeOf(JSON.stringify(message.context ?? []));
+}
+
 /** What a conversation's new session opens on, compiled from Compute's own rows. */
 async function conversationSpec(
 	deps: SessionThreadRouteDeps,
@@ -632,7 +701,16 @@ async function conversationSpec(
 	settings: ConversationSettings,
 ): Promise<SessionThreadConversationSpecV1> {
 	const { conversations } = deps.runtime;
-	const last = (await conversations.listSessions(key)).at(-1);
+	const sessions = await conversations.listSessions(key);
+	const last = sessions.at(-1);
+	// The prompt and tools of the newest session that made a call; none did in one that was cut at its first.
+	let overhead: ConversationOverhead | null = null;
+	for (const session of [...sessions].reverse()) {
+		overhead = await conversations.overheadOf(session);
+		if (overhead) break;
+	}
+	// The conversation's very first session opened on no window, so a smaller one mends nothing of its cut.
+	const cut = last && sessions.length > 1 && (await conversations.openingWasCut(last)) ? last.windowSize : null;
 	const limit = last
 		? (await deps.runtime.readAgentSessionBudgetSnapshot(last.sessionId))?.account.limit.tokens
 		: undefined;
@@ -643,15 +721,13 @@ async function conversationSpec(
 		settings,
 		openingCommandId: message.commandId,
 		// Never so large that the new session is itself due at once, or cannot admit its first call.
-		maxTokens: Math.max(
-			1,
-			Math.floor(
-				Math.min(
-					rollAt(settings, last?.contextWindow ?? ASSUMED_CONTEXT_WINDOW),
-					(account - settings.outputReserveTokens) / 2,
-				),
-			),
-		),
+		maxTokens: windowRoom(settings, {
+			contextWindow: last?.contextWindow ?? ASSUMED_CONTEXT_WINDOW,
+			overhead,
+			messageTokens: sizeOfMessage(message),
+			accountTokens: account,
+			...(cut === null ? {} : { cutWindowSize: cut }),
+		}),
 	});
 	const modeIri = message.modeIri ?? last?.modeIri ?? undefined;
 	return {
@@ -659,10 +735,10 @@ async function conversationSpec(
 		text: message.text,
 		...(message.conversation?.members ? { members: message.conversation.members } : {}),
 		...(modeIri ? { modeIri } : {}),
-		...(compiled.window.turns.length > 0
+		...(compiled.window.turns.length > 0 ? { window: compiled.window } : {}),
+		...(compiled.window.turns.length > 0 || compiled.lateEntryIds.length > 0
 			? {
-					window: compiled.window,
-					note: openingNote((deps.now ?? Date.now)(), compiled.lastAnsweredAt),
+					note: openingNote((deps.now ?? Date.now)(), compiled.lastAnsweredAt, compiled.window.turns.length === 0),
 				}
 			: {}),
 	};
@@ -702,10 +778,11 @@ async function createThreadSession(
 			? await endSession(request, deps, continued.previous, continued.reason)
 			: undefined;
 		if (refused) return abandon(refused);
-		// Test seam: hold a rollover between the old session's end and the new one, so a test can kill Compute exactly
-		// there (never set in a release).
-		const heldMs = Number(process.env.CHOREOGRAPH_TEST_ROLLOVER_DELAY_MS);
-		if (continued.reason && heldMs > 0) await new Promise((resolve) => setTimeout(resolve, heldMs));
+		// A call that died between a session's creation and its binding left one nobody will speak to.
+		for (const lost of await deps.runtime.conversations.takeLostSessions(key, now())) {
+			await endSession(request, deps, lost, null);
+		}
+		await deps.hold?.("opening", message.commandId);
 		conversation = await conversationSpec(deps, key, message, continued.settings);
 	}
 	const modeIri = message.modeIri ?? conversation?.modeIri;
@@ -761,6 +838,7 @@ async function createThreadSession(
 	if (!session) {
 		return abandon(fault(503, "session_start_failed", `run ${runId} produced no session within 30 s`, { runId }));
 	}
+	if (continued) await deps.hold?.("binding", message.commandId);
 	const identity = sessionIdentity(session.document_json);
 	// The person who starts the thread drives it (section 5).
 	await deps.runtime.claimAgentSessionDriver(session.session_id, { clientId: driver, now: now() });

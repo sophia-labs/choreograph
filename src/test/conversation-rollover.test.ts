@@ -333,7 +333,7 @@ describe("a conversation across restarts, a crash and a sleep", { concurrency: f
 
 	it("recovers from a kill between ending the old session and binding the new one", { timeout: 240_000 }, async () => {
 		await compute.stop();
-		await compute.start({ CHOREOGRAPH_TEST_ROLLOVER_DELAY_MS: "60000" });
+		await compute.start({}, { "opening $k3": 60_000 });
 		for (const n of [1, 2]) await compute.ask("!kill", `$k${n}`, `word ${n}`, { budget });
 		const lost = compute.say("!kill", "$k3", "word 3").catch(() => undefined);
 		const until = Date.now() + 20_000;

@@ -12,11 +12,14 @@ import {
 	ASSUMED_CONTEXT_WINDOW,
 	type ConversationEntry,
 	type ConversationEntryKind,
+	type ConversationModelCall,
+	type ConversationOverhead,
 	type ConversationRollReason,
 	type ConversationStretch,
 	closeOpenRun,
 	conversationSettings,
 	didLine,
+	overheadOfCall,
 	sizeOf,
 } from "../agent-runtime/conversation-window.js";
 import {
@@ -41,6 +44,9 @@ export const CONVERSATION_SCHEMA: readonly string[] = [
 		mode_iri           TEXT,
 		context_window     INTEGER,
 		roll_mark          TEXT,
+		closing_at         INTEGER,
+		window_size        INTEGER,
+		opening_size       INTEGER,
 		opened_at          INTEGER NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS conversation_sessions_by_key ON conversation_sessions (${KEY})`,
@@ -61,6 +67,7 @@ export const CONVERSATION_SCHEMA: readonly string[] = [
 		members_json TEXT,
 		tool         TEXT,
 		ok           INTEGER CHECK (ok IN (0, 1)),
+		code         TEXT,
 		PRIMARY KEY (${KEY}, entry_id),
 		UNIQUE (${KEY}, ordinal)
 	)`,
@@ -110,8 +117,18 @@ export interface ConversationSessionRow {
 	readonly modeIri: string | null;
 	readonly contextWindow: number;
 	readonly rollMark: ConversationRollReason | null;
+	/** Set in the transaction that found nothing pending: from then on the session takes no message. */
+	readonly closingAt: number | null;
+	/** The window it opened on, and that with its first message, note and context; null when it was adopted. */
+	readonly windowSize: number | null;
+	readonly openingSize: number | null;
 	readonly openedAt: number;
 }
+
+/** The code of a `cut` written for a message whose session ended (a crash, a fault) without an ending for it. */
+export const SESSION_ENDED_CODE = "session_ended";
+/** `roll_mark` of a session whose opening call died before the thread was bound to it. */
+const LOST = "lost";
 
 function keyArgs(key: ConversationKey): string[] {
 	return [key.graphOwnerPrincipal, key.graphId, key.agentKey, key.threadKey];
@@ -130,6 +147,9 @@ function rowToSession(row: Row): ConversationSessionRow {
 		modeIri: row.mode_iri == null ? null : String(row.mode_iri),
 		contextWindow: row.context_window == null ? ASSUMED_CONTEXT_WINDOW : Number(row.context_window),
 		rollMark: row.roll_mark == null ? null : (String(row.roll_mark) as ConversationRollReason),
+		closingAt: row.closing_at == null ? null : Number(row.closing_at),
+		windowSize: row.window_size == null ? null : Number(row.window_size),
+		openingSize: row.opening_size == null ? null : Number(row.opening_size),
 		openedAt: Number(row.opened_at),
 	};
 }
@@ -150,6 +170,7 @@ function rowToEntry(row: Row): ConversationEntry {
 		at: Number(row.at),
 		members: row.members_json == null ? null : JSON.parse(String(row.members_json)),
 		...(row.tool == null ? {} : { tool: String(row.tool), ok: Number(row.ok) === 1 }),
+		...(row.code == null ? {} : { code: String(row.code) }),
 	};
 }
 
@@ -190,6 +211,7 @@ interface NewEntry {
 	readonly members?: readonly string[];
 	readonly tool?: string;
 	readonly ok?: boolean;
+	readonly code?: string;
 }
 
 export async function appendEntryTx(tx: Tx, session: ConversationSessionRow, entry: NewEntry): Promise<void> {
@@ -197,8 +219,8 @@ export async function appendEntryTx(tx: Tx, session: ConversationSessionRow, ent
 	await tx.execute({
 		sql: `INSERT INTO conversation_entries
 		        (${KEY}, ordinal, entry_id, kind, client_id, speaker_json, message_kind, event_id, command_id, session_id,
-		         text, size, at, members_json, tool, ok)
-		      SELECT ?, ?, ?, ?, COALESCE(MAX(ordinal), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		         text, size, at, members_json, tool, ok, code)
+		      SELECT ?, ?, ?, ?, COALESCE(MAX(ordinal), -1) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		        FROM conversation_entries WHERE ${WHERE_KEY}
 		      ON CONFLICT DO NOTHING`,
 		args: [
@@ -217,6 +239,7 @@ export async function appendEntryTx(tx: Tx, session: ConversationSessionRow, ent
 			entry.members ? canonicalJson(entry.members) : null,
 			entry.tool ?? null,
 			entry.ok === undefined ? null : entry.ok ? 1 : 0,
+			entry.code ?? null,
 			...key,
 		],
 	});
@@ -269,6 +292,21 @@ async function recordSaidTx(
 		readonly at: number;
 	},
 ): Promise<void> {
+	// The same message again, after the session that first took it was lost: the one that will answer it has it now.
+	const moved = await tx.execute({
+		sql: `UPDATE conversation_entries SET session_id = ?
+		       WHERE ${WHERE_KEY} AND command_id = ? AND kind IN ('said', 'context', 'withdrawn')
+		         AND NOT EXISTS (SELECT 1 FROM conversation_entries AS ended
+		                          WHERE ended.graph_owner_principal = conversation_entries.graph_owner_principal
+		                            AND ended.graph_id = conversation_entries.graph_id
+		                            AND ended.agent_key = conversation_entries.agent_key
+		                            AND ended.thread_key = conversation_entries.thread_key
+		                            AND ended.command_id = conversation_entries.command_id
+		                            AND ended.kind IN ('answered', 'cut'))
+		      RETURNING entry_id`,
+		args: [session.sessionId, ...keyArgs(session.key), input.commandId],
+	});
+	if (moved.rows.length > 0) return;
 	await closeOpenRunTx(tx, session, input.at, { at: input.at, members: input.members ?? null });
 	const members = input.members ? { members: input.members } : {};
 	for (const context of input.turn.context ?? []) {
@@ -310,10 +348,21 @@ export async function openConversationSessionTx(
 ): Promise<void> {
 	const conversation = thread.conversation;
 	if (!conversation) return;
+	const windowSize = (conversation.window?.turns ?? []).reduce((sum, turn) => sum + sizeOf(turn.text), 0);
+	const context = (thread.turn.context ?? []).reduce((sum, message) => sum + sizeOf(message.text), 0);
 	await tx.execute({
-		sql: `INSERT INTO conversation_sessions (${KEY}, session_id, opening_command_id, mode_iri, opened_at)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		args: [...keyArgs(conversation.key), sessionId, thread.openingCommandId, conversation.modeIri ?? null, now],
+		sql: `INSERT INTO conversation_sessions
+		        (${KEY}, session_id, opening_command_id, mode_iri, window_size, opening_size, opened_at)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		args: [
+			...keyArgs(conversation.key),
+			sessionId,
+			thread.openingCommandId,
+			conversation.modeIri ?? null,
+			windowSize,
+			windowSize + sizeOf(conversation.text) + sizeOf(conversation.note ?? "") + context,
+			now,
+		],
 	});
 	const session = await readSession((s) => tx.execute(s as never), sessionId);
 	if (!session) throw new Error(`conversation session ${sessionId} was not recorded`);
@@ -453,7 +502,9 @@ export async function recordConversationEventTx(
 		entryId: `${answered ? "answered" : "cut"}:${commandId}`,
 		kind: answered ? "answered" : "cut",
 		commandId,
-		text: answered ? String(value.output ?? "") : String(value.code ?? event.type),
+		// What she had said when a turn was cut short is kept as hers.
+		text: String(value.output ?? ""),
+		...(answered ? {} : { code: String(value.code ?? event.type) }),
 		at: event.ts,
 	});
 	await closeOpenRunTx(tx, session, event.ts);
@@ -463,12 +514,62 @@ export async function recordConversationEventTx(
 	return payload.value === undefined ? marked : { ...payload, value: marked };
 }
 
+/** What starts or continues work in a session: while one of these is queued or delivered, the session is not done. */
+const WORK = "'prompt', 'follow_up', 'chime', 'steer', 'goal.get', 'goal.create', 'goal.complete'";
+
+/** Whether anything this session accepted is still to be answered, whoever sent it and by whichever route. */
+async function pending(execute: Execute, sessionId: string): Promise<boolean> {
+	const found = await execute({
+		sql: `SELECT 1 WHERE EXISTS (
+		        SELECT 1 FROM conversation_entries AS said
+		          LEFT JOIN agent_session_commands AS command ON command.command_id = said.command_id
+		         WHERE said.session_id = ? AND said.kind IN ('said', 'withdrawn') AND said.entry_id = 'said:' || said.command_id
+		           AND (command.state IS NULL OR command.state IN ('queued', 'delivered'))
+		           AND NOT EXISTS (SELECT 1 FROM conversation_entries AS ended
+		                            WHERE ended.graph_owner_principal = said.graph_owner_principal
+		                              AND ended.graph_id = said.graph_id AND ended.agent_key = said.agent_key
+		                              AND ended.thread_key = said.thread_key AND ended.command_id = said.command_id
+		                              AND ended.kind IN ('answered', 'cut')))
+		      OR EXISTS (SELECT 1 FROM agent_session_commands
+		                  WHERE session_id = ? AND state IN ('queued', 'delivered') AND name IN (${WORK})
+		                    AND (state = 'queued' OR NOT EXISTS (
+		                          SELECT 1 FROM agent_materializations AS body
+		                           WHERE body.session_id = agent_session_commands.session_id
+		                             AND body.generation = agent_session_commands.delivery_generation
+		                             AND body.state = 'faulted')))
+		      OR EXISTS (SELECT 1 FROM agent_sessions WHERE session_id = ? AND status = 'running')`,
+		args: [sessionId, sessionId, sessionId],
+	});
+	return found.rows.length > 0;
+}
+
+/** Whether a rollover has closed this session to new messages; asked where a command is admitted, in its transaction. */
+export async function conversationSessionTx(
+	tx: Tx,
+	sessionId: string,
+): Promise<{ readonly closed?: string } | undefined> {
+	const session = await readSession((s) => tx.execute(s as never), sessionId);
+	if (!session) return undefined;
+	return session.closingAt === null
+		? {}
+		: { closed: "agent session ended: its conversation goes on in a new session" };
+}
+
 async function markTx(tx: Tx, sessionId: string, mark: ConversationRollReason): Promise<void> {
 	await tx.execute({
 		// The first reason stands, but a withdrawal is never hidden behind another.
 		sql: `UPDATE conversation_sessions SET roll_mark = ?
 		       WHERE session_id = ? AND (roll_mark IS NULL OR ? = 'withdrawn')`,
 		args: [mark, sessionId, mark],
+	});
+}
+
+/** From here on the session takes nothing more, and is due to be replaced. */
+async function closeTx(tx: Tx, sessionId: string, reason: ConversationRollReason, now: number): Promise<void> {
+	await markTx(tx, sessionId, reason);
+	await tx.execute({
+		sql: "UPDATE conversation_sessions SET closing_at = COALESCE(closing_at, ?) WHERE session_id = ?",
+		args: [now, sessionId],
 	});
 }
 
@@ -484,11 +585,12 @@ export class ConversationStore {
 		return readSession(this.read, sessionId);
 	}
 
-	/** The conversation's sessions, oldest first. None: the key never opted in. */
+	/** The conversation's sessions, oldest first, without those lost before they were bound. None: it never opted in. */
 	async listSessions(key: ConversationKey): Promise<ConversationSessionRow[]> {
 		const found = await this.read({
-			sql: `SELECT * FROM conversation_sessions WHERE ${WHERE_KEY} ORDER BY opened_at, rowid`,
-			args: keyArgs(key),
+			sql: `SELECT * FROM conversation_sessions WHERE ${WHERE_KEY} AND roll_mark IS NOT ?
+			       ORDER BY opened_at, rowid`,
+			args: [...keyArgs(key), LOST],
 		});
 		return found.rows.map(rowToSession);
 	}
@@ -507,6 +609,113 @@ export class ConversationStore {
 			args: keyArgs(key),
 		});
 		return found.rows.map(rowToStretch);
+	}
+
+	/**
+	 * Close a session to new messages, in the one transaction that finds nothing pending in it. False: something is
+	 * still to be answered there. A session once closed stays due, so a rollover that died here is taken up again.
+	 */
+	async closeForRollover(sessionId: string, reason: ConversationRollReason, now: number): Promise<boolean> {
+		return this.tx(async (tx) => {
+			if (await pending((s) => tx.execute(s as never), sessionId)) return false;
+			await closeTx(tx, sessionId, reason, now);
+			return true;
+		});
+	}
+
+	/** Sessions whose opening call died before the thread was bound to them. Ask only while holding the thread's claim. */
+	async takeLostSessions(key: ConversationKey, now: number): Promise<string[]> {
+		return this.tx(async (tx) => {
+			const found = await tx.execute({
+				sql: `UPDATE conversation_sessions SET roll_mark = ?
+				       WHERE ${WHERE_KEY} AND roll_mark IS NOT ?
+				         AND NOT EXISTS (SELECT 1 FROM agent_session_threads AS thread
+				                          WHERE conversation_sessions.session_id IN (thread.session_id, thread.previous_session_id))
+				         AND NOT EXISTS (SELECT 1 FROM agent_session_thread_commands AS command
+				                          WHERE command.session_id = conversation_sessions.session_id)
+				      RETURNING session_id`,
+				args: [LOST, ...keyArgs(key), LOST],
+			});
+			for (const row of found.rows) {
+				// A body that was only claimed never asked for a kernel. Without that on record its session cannot close.
+				await tx.execute({
+					sql: `INSERT INTO agent_session_kernel_launches
+					        (session_id, generation, activation_id, state, attempt, created_at, updated_at)
+					      SELECT session_id, generation, activation_id, 'not_requested', 0, ?, ?
+					        FROM agent_materializations WHERE session_id = ? AND state = 'claimed'
+					      ON CONFLICT DO NOTHING`,
+					args: [now, now, row.session_id],
+				});
+			}
+			return found.rows.map((row) => String(row.session_id));
+		});
+	}
+
+	/**
+	 * What a session took and will never answer is cut, by name: its messages without an ending once it `ended` for
+	 * good, or once its body faulted in the middle of them. A faulted body could be grown again and handed the same
+	 * message a second time; a conversation's session is closed here instead, and replaced before the next message. Not
+	 * while other work is queued in it: that wakes it, and it answers for itself.
+	 */
+	async settleLostTurns(sessionId: string, ended: boolean, now: number): Promise<void> {
+		await this.tx(async (tx) => {
+			const session = await readSession((s) => tx.execute(s as never), sessionId);
+			if (!session) return;
+			if (!ended) {
+				const faulted = await tx.execute({
+					sql: `SELECT 1 WHERE 'faulted' = (SELECT state FROM agent_materializations
+					                                   WHERE session_id = ? ORDER BY generation DESC LIMIT 1)
+					        AND NOT EXISTS (SELECT 1 FROM agent_session_commands WHERE session_id = ? AND state = 'queued')`,
+					args: [sessionId, sessionId],
+				});
+				if (!faulted.rows[0]) return;
+			}
+			const left = await tx.execute({
+				sql: `SELECT command_id FROM conversation_entries AS said
+				       WHERE ${WHERE_KEY} AND session_id = ? AND entry_id = 'said:' || command_id
+				         AND NOT EXISTS (SELECT 1 FROM conversation_entries AS ended
+				                          WHERE ended.graph_owner_principal = said.graph_owner_principal
+				                            AND ended.graph_id = said.graph_id AND ended.agent_key = said.agent_key
+				                            AND ended.thread_key = said.thread_key AND ended.command_id = said.command_id
+				                            AND ended.kind IN ('answered', 'cut'))
+				       ORDER BY ordinal`,
+				args: [...keyArgs(session.key), sessionId],
+			});
+			if (left.rows.length === 0) return;
+			if (!ended) await closeTx(tx, sessionId, "crashed", now);
+			for (const row of left.rows) {
+				const commandId = String(row.command_id);
+				await appendEntryTx(tx, session, {
+					entryId: `cut:${commandId}`,
+					kind: "cut",
+					commandId,
+					text: "",
+					code: SESSION_ENDED_CODE,
+					at: now,
+				});
+			}
+			await closeOpenRunTx(tx, session, now);
+		});
+	}
+
+	/** Whether a message's turn was cut in a way that a second try in a new session can mend. */
+	async mayTryAgain(key: ConversationKey, commandId: string): Promise<boolean> {
+		const found = await this.read({
+			sql: `SELECT 1 FROM conversation_entries AS cut
+			       WHERE ${WHERE_KEY} AND entry_id = ?
+			         AND (code = ? OR EXISTS (SELECT 1 FROM agent_session_events AS event
+			                                   WHERE event.session_id = cut.session_id AND event.type = 'turn.failed'
+			                                     AND json_extract(event.payload_json, '$.value.commandId') = cut.command_id
+			                                     AND json_extract(event.payload_json, '$.value.rollover') = 1))`,
+			args: [...keyArgs(key), `cut:${commandId}`, SESSION_ENDED_CODE],
+		});
+		return found.rows.length > 0;
+	}
+
+	/** Whether a session's opening turn was cut short by its account. */
+	async openingWasCut(session: ConversationSessionRow): Promise<boolean> {
+		if (session.rollMark !== "cut") return false;
+		return this.mayTryAgain(session.key, session.openingCommandId);
 	}
 
 	/** The session is to be replaced before its next message. */
@@ -537,20 +746,9 @@ export class ConversationStore {
 		);
 	}
 
-	/** Whether a message accepted by this session still waits for its answer. */
-	async awaitsAnswer(sessionId: string): Promise<boolean> {
-		const found = await this.read({
-			sql: `SELECT 1 FROM conversation_entries AS said
-			        LEFT JOIN agent_session_commands AS command ON command.command_id = said.command_id
-			       WHERE said.session_id = ? AND said.kind IN ('said', 'withdrawn') AND said.entry_id = 'said:' || said.command_id
-			         AND (command.state IS NULL OR command.state IN ('queued', 'delivered'))
-			         AND NOT EXISTS (SELECT 1 FROM conversation_entries AS ended
-			                          WHERE ended.session_id = said.session_id AND ended.command_id = said.command_id
-			                            AND ended.kind IN ('answered', 'cut'))
-			       LIMIT 1`,
-			args: [sessionId],
-		});
-		return found.rows.length > 0;
+	/** Whether anything this session accepted still waits for its ending. */
+	awaitsAnswer(sessionId: string): Promise<boolean> {
+		return pending(this.read, sessionId);
 	}
 
 	/** The generation of a session's newest body, or null when it never had one. */
@@ -563,11 +761,12 @@ export class ConversationStore {
 		return generation == null ? null : Number(generation);
 	}
 
-	/** A session's last settled model call. */
-	async lastCall(sessionId: string): Promise<{ estimatedInputTokens: number; reportedTokens: number } | null> {
+	/** A session's last settled model call, or its first. */
+	async settledCall(sessionId: string, which: "first" | "last"): Promise<ConversationModelCall | null> {
+		const order = which === "first" ? "ASC" : "DESC";
 		const found = await this.read({
 			sql: `SELECT estimated_input_tokens, usage_json FROM agent_session_inference_reservations
-			       WHERE session_id = ? AND state = 'settled' ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+			       WHERE session_id = ? AND state = 'settled' ORDER BY created_at ${order}, rowid ${order} LIMIT 1`,
 			args: [sessionId],
 		});
 		const row = found.rows[0];
@@ -577,6 +776,12 @@ export class ConversationStore {
 			estimatedInputTokens: Number(row.estimated_input_tokens),
 			reportedTokens: typeof usage.tokens === "number" ? usage.tokens : 0,
 		};
+	}
+
+	/** What a session's prompt and tools took of its first call, beyond the words it opened on. */
+	async overheadOf(session: ConversationSessionRow): Promise<ConversationOverhead | null> {
+		const first = await this.settledCall(session.sessionId, "first");
+		return first && overheadOfCall(first, session.openingSize ?? 0);
 	}
 
 	/** Tokens the conversation's sessions have spent since `since`, from their budget ledgers. */

@@ -196,7 +196,7 @@ message) is not an end.
 | 409 | `not_driver` | `kind: "prompt"` from someone who is not the driver |
 | 409 | `command_conflict` | see 3.1 |
 | 409 | `budget_exhausted` | the thread's turns are spent (section 6); the stream also gets `budget.exhausted` |
-| 409 | `session_ended` | never from this route for an ended session (it makes a new one); from the command route (section 4) only |
+| 409 | `session_ended` | from the command route (section 4); from this route only for a continuing conversation whose next session the caller may not open (section 6.1), after 30 s |
 | 409 | `spend_limit_reached` | a continuing conversation, and only when a daily limit is configured (section 6.1); nothing is recorded |
 | 503 | `conversation_busy` | a continuing conversation whose session must be replaced after a withdrawal still runs a turn; send again |
 | 503 | `conversation_settings_invalid` | a `CHOREOGRAPH_CONVERSATION_*` value is not a positive number |
@@ -247,7 +247,8 @@ Answer `202` (accepted, new), `200` (duplicate of the same key and command), `40
 `session_ended: ...`), body `{command, duplicate, driver, liveDelivery}` where `command` is the
 stored record (`command_id, session_id, idempotency_key, name, payload, client_id,
 target_generation, delivery_generation, state, result, error, submitted_at, delivered_at,
-completed_at`).
+completed_at`). A continuing conversation's session that has ended or was replaced answers `409` with `code: "session_ended"`
+and no `command`: nothing is recorded, so the message can go to the thread under the same `commandId`.
 
 | name | who may send | payload | exists |
 |---|---|---|---|
@@ -346,11 +347,13 @@ old session for good, body included, and opens the next under the same thread ke
 - The answer says `rolled: true` beside `created: true`, and `previousSessionId`. A retry says the same.
 - The new session opens on turns compiled from Compute's own record of the thread: how it began, older words as far as
   they fit, the newest word for word, what she did as one line each (`[you wrote the page ...]`), never a tool's output.
-- The driver, the budget and the mode carry over when the message does not name them.
+- The driver carries over, whoever's message opens the new session and whomever it names. The budget and the mode carry
+  over when the message does not name them.
 - An answer on its way is never cut off: the rollover waits for the running turn (20 s by default); if the turn outlasts
   that, the message goes to the old session and the next one tries again.
 - A turn the account cuts short fails as before, with `rollover: true` beside its `code`. Send the message once more
-  under `<commandId>~2`.
+  under `<commandId>~2`. After a crash in mid-turn, a retry of the same `commandId` answers `duplicate: true` with
+  `command: {state: "failed", rollover: true}`: do the same.
 - `CHOREOGRAPH_CONVERSATION_DAILY_TOKENS`, when set, is the most one conversation may spend in a UTC day.
 
 A thread that never sends the field behaves exactly as the rest of this section says. Tables, settings and the

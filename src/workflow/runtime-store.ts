@@ -106,6 +106,7 @@ import {
 import {
 	CONVERSATION_SCHEMA,
 	ConversationStore,
+	conversationSessionTx,
 	openConversationSessionTx,
 	recordConversationEventTx,
 } from "./conversation-store.js";
@@ -984,9 +985,10 @@ export class AgentSessionCommandActivationFault extends Error {
 }
 
 export class AgentSessionCommandConflictError extends Error {
-	readonly code = "agent_session_command_conflict";
-
-	constructor(message: string) {
+	constructor(
+		message: string,
+		readonly code = "agent_session_command_conflict",
+	) {
 		super(message);
 		this.name = "AgentSessionCommandConflictError";
 	}
@@ -10906,7 +10908,8 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 			// A message to a Session whose body ended for good (an unrecoverable fault, a cancellation) would sit queued
 			// for ever: no generation will ever take it. Refuse it, with the reason (2026-11-28, a chat whose first body
 			// faulted accepted every later message and answered none).
-			const ended = endedAgentSessionReason(latest);
+			const conversation = await conversationSessionTx(tx as never, sessionId);
+			const ended = endedAgentSessionReason(latest) ?? conversation?.closed;
 			const refusal =
 				requireDriver && driverLease && driverLease.holder !== clientId
 					? { code: "not_driver", reason: `agent session is driven by ${driverLease.holder}` }
@@ -10914,9 +10917,14 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 							(input.name === "prompt" ||
 								input.name === "follow_up" ||
 								input.name === "chime" ||
-								input.name === "steer")
+								input.name === "steer" ||
+								(conversation?.closed && isPrimeGoalCommandName(input.name)))
 						? { code: "session_ended", reason: ended }
 						: undefined;
+			// A conversation's next session may take this same message: no row here may hold its commandId.
+			if (conversation && refusal?.code === "session_ended") {
+				throw new AgentSessionCommandConflictError(refusal.reason, refusal.code);
+			}
 			if (refusal) {
 				const record = await insertRejectedAgentSessionCommandTx(tx, sessionId, document, control, {
 					...input,

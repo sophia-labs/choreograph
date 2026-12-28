@@ -33,6 +33,8 @@ export interface ConversationSettings {
 	readonly lateRawTokens: number;
 	/** The room a session's account must still have for an answer, or it is replaced. */
 	readonly outputReserveTokens: number;
+	/** A session is never replaced for its size before its words have grown this far past the prompt and the tools. */
+	readonly minGrowthTokens: number;
 	/** How long a rollover waits for the running turn before the message goes to the old session after all. */
 	readonly rollWaitMs: number;
 	/** What one conversation may spend in a UTC day. Unset: no limit, and `spend_limit_reached` cannot occur. */
@@ -49,6 +51,7 @@ export const CONVERSATION_SETTING_ENV = {
 	stretchPauseMinutes: "CHOREOGRAPH_CONVERSATION_STRETCH_PAUSE_MINUTES",
 	lateRawTokens: "CHOREOGRAPH_CONVERSATION_LATE_RAW_TOKENS",
 	outputReserveTokens: "CHOREOGRAPH_CONVERSATION_OUTPUT_RESERVE_TOKENS",
+	minGrowthTokens: "CHOREOGRAPH_CONVERSATION_MIN_GROWTH_TOKENS",
 	rollWaitMs: "CHOREOGRAPH_CONVERSATION_ROLL_WAIT_MS",
 	dailyTokens: "CHOREOGRAPH_CONVERSATION_DAILY_TOKENS",
 } as const satisfies Record<keyof ConversationSettings, string>;
@@ -62,6 +65,7 @@ export const CONVERSATION_SETTING_DEFAULTS: ConversationSettings = {
 	stretchPauseMinutes: 30,
 	lateRawTokens: 16_000,
 	outputReserveTokens: 4_096,
+	minGrowthTokens: 8_000,
 	rollWaitMs: 20_000,
 };
 
@@ -97,8 +101,74 @@ export function rollAt(settings: ConversationSettings, contextWindow: number = A
 	);
 }
 
+/** A model call: what it was estimated at (bytes), and what the provider reported (0 when it said nothing). */
+export interface ConversationModelCall {
+	readonly estimatedInputTokens: number;
+	readonly reportedTokens: number;
+}
+
+/** What the system prompt and the tools take of every call: as Compute estimates it, and as the provider counts. */
+export interface ConversationOverhead {
+	readonly estimatedTokens: number;
+	readonly reportedTokens: number;
+}
+
+/** A session's first call, less the words it opened on (its window, the note, its first message with its context). */
+export function overheadOfCall(first: ConversationModelCall, openingSize: number): ConversationOverhead {
+	const estimatedTokens = Math.max(0, first.estimatedInputTokens - openingSize);
+	const share = first.estimatedInputTokens > 0 ? estimatedTokens / first.estimatedInputTokens : 0;
+	return {
+		estimatedTokens,
+		reportedTokens: Math.ceil((first.reportedTokens || first.estimatedInputTokens) * share),
+	};
+}
+
+/**
+ * The size at which this session is replaced: `rollAt`, but never before the conversation in it has grown by
+ * `minGrowthTokens` past the prompt and the tools. Without that floor a small model would be replaced on every message.
+ */
+export function rollLimit(
+	settings: ConversationSettings,
+	contextWindow: number,
+	overhead: ConversationOverhead | null,
+): number {
+	return Math.max(rollAt(settings, contextWindow), (overhead?.reportedTokens ?? 0) + settings.minGrowthTokens);
+}
+
+/** With less room than this a window would be all frame: no turn is given, and the note says so. */
+export const WINDOW_FLOOR_TOKENS = 1_000;
+
+/**
+ * The most a new session's window may hold, so that the session can answer: what its context and its account leave
+ * after the prompt and tools, the message that opens it, and an answer. Of the account it is half of that, so that a
+ * second turn has room too: the estimate counts bytes, about three times what the provider will. After a cut in an opening turn it is half the window that was cut.
+ */
+export function windowRoom(
+	settings: ConversationSettings,
+	input: {
+		readonly contextWindow: number;
+		readonly overhead: ConversationOverhead | null;
+		/** The opening message and its context, in bytes. */
+		readonly messageTokens: number;
+		/** The new session's token limit; Infinity when it has none. */
+		readonly accountTokens: number;
+		/** The window of the session whose opening turn was just cut short. */
+		readonly cutWindowSize?: number;
+	},
+): number {
+	const context =
+		rollLimit(settings, input.contextWindow, input.overhead) -
+		(input.overhead?.reportedTokens ?? 0) -
+		input.messageTokens;
+	const spare = input.accountTokens - settings.outputReserveTokens;
+	const fixed = (input.overhead?.estimatedTokens ?? 0) + input.messageTokens;
+	const account = (spare - fixed) / 2;
+	const room = Math.floor(Math.min(context, account, (input.cutWindowSize ?? Number.POSITIVE_INFINITY) / 2));
+	return room < WINDOW_FLOOR_TOKENS ? 0 : room;
+}
+
 /** Why a session was marked to be replaced before the next message. P2 adds the mark `withdrawn`. */
-export type ConversationRollMark = "cut" | "compacted" | "withdrawn";
+export type ConversationRollMark = "cut" | "crashed" | "compacted" | "withdrawn";
 export type ConversationRollReason = ConversationRollMark | "turns" | "account" | "context";
 
 export interface ConversationSessionUse {
@@ -110,8 +180,8 @@ export interface ConversationSessionUse {
 		readonly exhausted: boolean;
 		readonly remainingTokens: number;
 	} | null;
-	/** The last model call: what it was estimated at (bytes) and what the provider reported (0 when it said nothing). */
-	readonly lastCall: { readonly estimatedInputTokens: number; readonly reportedTokens: number } | null;
+	readonly lastCall: ConversationModelCall | null;
+	readonly overhead: ConversationOverhead | null;
 	readonly contextWindow: number;
 }
 
@@ -130,7 +200,7 @@ export function conversationRollReason(
 		const next = last + messageTokens + settings.outputReserveTokens;
 		if (use.account && use.account.remainingTokens < next) return "account";
 		const context = use.lastCall.reportedTokens || use.lastCall.estimatedInputTokens;
-		if (context > rollAt(settings, use.contextWindow)) return "context";
+		if (context > rollLimit(settings, use.contextWindow, use.overhead)) return "context";
 	}
 	return null;
 }
@@ -161,6 +231,8 @@ export interface ConversationEntry {
 	/** A `did`: the tool she used, and whether it succeeded. `text` is what she used it on, never what it returned. */
 	readonly tool?: string | null;
 	readonly ok?: boolean | null;
+	/** A `cut`: why. Its `text` is what she had said by then, mostly nothing. */
+	readonly code?: string | null;
 }
 
 const DEEDS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -321,6 +393,13 @@ function exchangesOf(entries: readonly ConversationEntry[], openingCommandId: st
 		else exchange.said = entry;
 	}
 	byCommand.delete(openingCommandId);
+	// What the dropped try carried with it (its context is stored once, under the first try) goes to the one told.
+	for (const [commandId, exchange] of byCommand) {
+		const again = byCommand.get(`${commandId}${SECOND_TRY_SUFFIX}`);
+		if (!again?.said || exchange.end?.kind !== "cut" || exchange.did.length > 0) continue;
+		const held = new Set(again.context.map((entry) => entry.entryId));
+		again.context.unshift(...exchange.context.filter((entry) => !held.has(entry.entryId)));
+	}
 	return [...byCommand.values()].filter((exchange) => {
 		if (!exchange.said) return false;
 		// A cut try is told once: by the try that followed it, or by the message being sent again now. One that did
@@ -333,6 +412,7 @@ function exchangesOf(entries: readonly ConversationEntry[], openingCommandId: st
 
 const REMOVED = "(A message was removed here.)";
 const NO_ANSWER = "(You gave no answer here: the turn was cut short.)";
+const CUT_SHORT = "(Your answer was cut short here.)";
 
 function wordsOf(entry: ConversationEntry): string {
 	return entry.kind === "withdrawn" ? REMOVED : entry.text;
@@ -356,7 +436,13 @@ function askedText(exchange: Exchange): string {
 
 function answeredText(exchange: Exchange): string {
 	// An answer of nothing was said as this marker (the completion contract in `worker.ts`).
-	const words = exchange.end?.kind === "answered" ? exchange.end.text || "<no-reply/>" : NO_ANSWER;
+	const end = exchange.end;
+	const words =
+		end?.kind === "answered"
+			? end.text || "<no-reply/>"
+			: end?.text.trim()
+				? `${end.text}\n\n${CUT_SHORT}`
+				: NO_ANSWER;
 	return exchange.did.length > 0 ? `${exchange.did.map(didLine).join("\n")}\n\n${words}` : words;
 }
 
@@ -391,6 +477,7 @@ function day(at: number): string {
  */
 export function compileConversationWindow(input: CompileWindowInput): CompiledWindow {
 	const { headTokens, tailTokens, lateRawTokens } = input.settings;
+	const noRoom = input.maxTokens !== undefined && input.maxTokens < WINDOW_FLOOR_TOKENS;
 	const whole = headTokens + tailTokens + lateRawTokens;
 	const scale = input.maxTokens === undefined ? 1 : Math.min(1, input.maxTokens / whole);
 	const [head, tail, late] = [headTokens, tailTokens, lateRawTokens].map((n) => Math.floor(n * scale)) as [
@@ -408,7 +495,7 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 	// The tail, newest first. The newest exchange is always in it; one larger than the whole tail keeps its two ends.
 	let from = items.length;
 	let used = 0;
-	while (from > 0) {
+	while (from > 0 && !noRoom) {
 		const item = items[from - 1] as Item;
 		if (from < items.length && used + item.size > tail) break;
 		if (item.size > tail) {
@@ -421,7 +508,7 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 	// The head, oldest first, from what the tail left. A first exchange larger than the head keeps its two ends.
 	let until = 0;
 	used = 0;
-	while (until < from) {
+	while (until < from && !noRoom) {
 		const item = items[until] as Item;
 		if (until > 0 && used + item.size > head) break;
 		if (item.size > head) {
@@ -434,7 +521,7 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 	// Between them, raw, newest first while they fit; one line stands for the oldest that do not.
 	let shown = from;
 	used = 0;
-	while (shown > until) {
+	while (shown > until && !noRoom) {
 		const item = items[shown - 1] as Item;
 		if (used + item.size > late) break;
 		used += item.size;
@@ -454,7 +541,8 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 			const [first, last] = [notShown[0] as Item, notShown.at(-1) as Item].map((i) =>
 				day((i.exchange.said as ConversationEntry).at),
 			);
-			const line = `(What was said from ${first} to ${last}, ${notShown.length} messages, is not yet remembered. Its words are kept.)`;
+			const said = notShown.reduce((sum, { exchange }) => sum + 1 + exchange.context.length, 0);
+			const line = `(What was said from ${first} to ${last}, ${said} messages, is not yet remembered. Its words are kept.)`;
 			push({ ...item, asked: `${line}\n\n${item.asked}` });
 		} else push(item);
 	});
@@ -476,7 +564,10 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 }
 
 /** The line ahead of the message that opens a session: the date, and how long since she last spoke. */
-export function openingNote(now: number, lastAnsweredAt: number | null): string {
+export function openingNote(now: number, lastAnsweredAt: number | null, noRoom = false): string {
+	if (noRoom) {
+		return `${openingNote(now, lastAnsweredAt)}\n(What was said before is kept, but there is no room here to show it.)`;
+	}
 	const date = `${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 	if (lastAnsweredAt === null) return `[It is ${date}.]`;
 	const minutes = Math.max(0, Math.round((now - lastAnsweredAt) / 60_000));

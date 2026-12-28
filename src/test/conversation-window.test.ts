@@ -10,9 +10,11 @@ import {
 	compileConversationWindow,
 	conversationRollReason,
 	conversationSettings,
+	overheadOfCall,
 	PI_COMPACTION_RESERVE_TOKENS,
 	rollAt,
 	sizeOf,
+	windowRoom,
 } from "../agent-runtime/conversation-window.js";
 import { appendEntryTx, openConversationSessionTx, recordConversationEventTx } from "../workflow/conversation-store.js";
 import { WorkflowRuntimeStore } from "../workflow/runtime-store.js";
@@ -98,6 +100,97 @@ describe("the conversation window", () => {
 		assert.ok(size <= 20_200 && size > 14_000, String(size));
 	});
 
+	it("gives no window rather than one larger than its room", () => {
+		const entries = talk(200, (n) => "a".repeat((n * 37) % 900));
+		for (const maxTokens of [0, 100, 999, 1_000, 5_000]) {
+			const compiled = compile(entries, {}, { maxTokens });
+			const size = compiled.window.turns.reduce((sum, turn) => sum + sizeOf(turn.text), 0);
+			assert.ok(size <= maxTokens * 1.05, `${size} of ${maxTokens}`);
+			if (maxTokens < 1_000) assert.equal(compiled.lateEntryIds.length, entries.length);
+		}
+	});
+
+	it("leaves the new session room for its prompt, its message and an answer", () => {
+		const overhead = overheadOfCall({ estimatedInputTokens: 60_000, reportedTokens: 20_000 }, 6_000);
+		assert.deepEqual(overhead, { estimatedTokens: 54_000, reportedTokens: 18_000 });
+		const room = (more: Partial<Parameters<typeof windowRoom>[1]> = {}) =>
+			windowRoom(settings, {
+				contextWindow: 128_000,
+				overhead,
+				messageTokens: 1_000,
+				accountTokens: Number.POSITIVE_INFINITY,
+				...more,
+			});
+		assert.equal(room(), 76_800 - 18_000 - 1_000);
+		assert.equal(room({ accountTokens: 150_000 }), Math.floor((150_000 - 4_096 - 55_000) / 2));
+		for (const accountTokens of [65_000, 80_000, 110_000, 120_000]) {
+			const window = room({ accountTokens });
+			assert.ok(window + 55_000 + 4_096 <= accountTokens, `${window} of ${accountTokens}`);
+		}
+		assert.equal(room({ accountTokens: 60_000 }), 0);
+		assert.equal(room({ cutWindowSize: 30_000 }), 15_000, "after a cut in an opening turn, half of it");
+	});
+
+	it("on a small model, lets a session grow past its prompt and tools before it is replaced", () => {
+		const overhead = { estimatedTokens: 54_000, reportedTokens: 18_000 };
+		const use = {
+			mark: null,
+			turns: { used: 1, limit: null },
+			account: null,
+			contextWindow: 32_000,
+			overhead,
+		};
+		const at = (reportedTokens: number) =>
+			conversationRollReason(settings, { ...use, lastCall: { estimatedInputTokens: 1, reportedTokens } }, 10);
+		assert.ok(rollAt(settings, 32_000) < overhead.reportedTokens);
+		assert.equal(at(18_500), null);
+		assert.equal(at(18_000 + settings.minGrowthTokens), null);
+		assert.equal(at(18_001 + settings.minGrowthTokens), "context");
+	});
+
+	it("gives a dropped try's context to the try that replaced it, and keeps what she said before a cut", () => {
+		const [said, end, again, answer] = talk(2, () => "when?") as [
+			ConversationEntry,
+			ConversationEntry,
+			ConversationEntry,
+			ConversationEntry,
+		];
+		const boat = {
+			...said,
+			ordinal: -1,
+			kind: "context" as const,
+			entryId: "context:$b",
+			text: "the boat leaves at six",
+		};
+		const cut = { ...end, kind: "cut" as const, entryId: "cut:m1", text: "It leaves at", code: "budget_exhausted" };
+		const second = [again, answer].map((entry) => ({
+			...entry,
+			commandId: "m1~2",
+			entryId: entry.entryId.replace("m2", "m1~2"),
+		}));
+		const compiled = compile([boat, said, cut, ...second]);
+		assert.equal(compiled.window.turns.length, 2);
+		assert.match(compiled.window.turns[0]?.text ?? "", /the boat leaves at six/);
+		assert.ok(compiled.tailEntryIds.includes("context:$b"));
+		assert.match(
+			compile([boat, said, cut]).window.turns[1]?.text ?? "",
+			/^It leaves at\n\n\(Your answer was cut short here\.\)$/,
+		);
+	});
+
+	it("counts messages, context too, in the line for what is not yet remembered", () => {
+		const entries = talk(30, () => "x".repeat(400)).flatMap((entry) =>
+			entry.kind === "said"
+				? [{ ...entry, kind: "context" as const, entryId: `context:${entry.commandId}` }, entry]
+				: [entry],
+		);
+		const numbered = entries.map((entry, ordinal) => ({ ...entry, ordinal }));
+		const compiled = compile(numbered, { headTokens: 1_000, tailTokens: 3_000, lateRawTokens: 1_000 });
+		const messages = compiled.lateEntryIds.filter((id) => !id.startsWith("answered:")).length;
+		assert.ok(messages > 2);
+		assert.ok(compiled.window.turns.some((turn) => turn.text.includes(`, ${messages} messages, is not yet`)));
+	});
+
 	it("tells a cut try once, leaves it out when its message is sent again, and keeps what it did", () => {
 		const [first, answer, said, end] = talk(2, (n) => `word ${n}`) as [
 			ConversationEntry,
@@ -105,7 +198,7 @@ describe("the conversation window", () => {
 			ConversationEntry,
 			ConversationEntry,
 		];
-		const cut = { ...end, kind: "cut" as const, entryId: "cut:m2", text: "budget_exhausted" };
+		const cut = { ...end, kind: "cut" as const, entryId: "cut:m2", text: "", code: "budget_exhausted" };
 		const told = compile([first, answer, said, cut]).window.turns;
 		assert.equal(told.length, 4);
 		assert.match(told[3]?.text ?? "", /You gave no answer here/);
@@ -138,7 +231,13 @@ describe("the conversation window", () => {
 			const reckless = { ...settings, rollAtTokens: 10_000_000, rollAtContextShare: 1 };
 			assert.ok(rollAt(reckless, window) < window - PI_COMPACTION_RESERVE_TOKENS);
 		}
-		const use = { mark: null, turns: { used: 1, limit: null }, account: null, contextWindow: 128_000 };
+		const use = {
+			mark: null,
+			turns: { used: 1, limit: null },
+			account: null,
+			contextWindow: 128_000,
+			overhead: null,
+		};
 		const call = (reportedTokens: number) => ({ ...use, lastCall: { estimatedInputTokens: 90_000, reportedTokens } });
 		assert.equal(conversationRollReason(settings, call(76_800), 10), null);
 		assert.equal(conversationRollReason(settings, call(76_801), 10), "context");
@@ -201,6 +300,17 @@ describe("the conversation's record in the store", () => {
 			const words = JSON.stringify(compile(entries).window);
 			assert.ok(words.includes(`I am ${being}`) && !words.includes(other));
 		}
+	});
+
+	it("has a message opened again after its first session was lost wait in the session that has it now", async () => {
+		await inTx((tx) => open(tx, "lost", "definition:dora", "hello"));
+		assert.equal(await store.conversations.awaitsAnswer("lost"), true);
+		await inTx((tx) => open(tx, "second", "definition:dora", "hello"));
+		assert.equal(await store.conversations.awaitsAnswer("lost"), false);
+		assert.equal(await store.conversations.awaitsAnswer("second"), true);
+		assert.equal(await store.conversations.closeForRollover("second", "turns", 2), false);
+		await inTx((tx) => answer(tx, "second", "hi"));
+		assert.equal(await store.conversations.closeForRollover("second", "turns", 2), true);
 	});
 
 	it("shows what she did inside her own turn, in order, by name and target", async () => {

@@ -135,6 +135,7 @@ import { resolveRuntimeBundleDescriptor, SOPHIA_AGENT_RUNTIME_BUNDLE_ID } from "
 import { ALL_STATES, type SandboxState, SandboxStore } from "./sandbox-store.js";
 import { SessionStore } from "./session-store.js";
 import {
+	type ConversationHold,
 	handleSessionThreadLookup,
 	handleSessionThreadMessage,
 	type SessionThreadRouteDeps,
@@ -685,6 +686,7 @@ function durationFromEnv(raw: string | undefined, fallback: number): number {
 // ─── Application Context ───────────────────────────────────────────────
 
 interface AppContext {
+	conversationHold?: ConversationHold;
 	notebooks?: HostedNotebookService;
 	sandboxMode?: SandboxMode;
 	openRouterKeyStore?: OpenRouterKeyStore;
@@ -2982,6 +2984,7 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			runtime: ctx.runtime,
 			dispatch: (inner, innerResponse) => routeRequest(inner, innerResponse, ctx),
 			endSessionBody: (sessionId, reason) => ctx.spawner.endCancelledAgentSessionBody(sessionId, reason),
+			...(ctx.conversationHold ? { hold: ctx.conversationHold } : {}),
 			ownerUserId,
 			...(address ? { address } : {}),
 			callerIsOwner: caller.authMethod === "owner",
@@ -5832,7 +5835,8 @@ function assertPhanesTriggerObjectAuthority(
 	}
 }
 
-export async function main() {
+/** `conversationHold` is for tests alone (`src/test/conversation-host.ts`): a host started as itself has none. */
+export async function main(options: { readonly conversationHold?: ConversationHold } = {}) {
 	console.error("╔══════════════════════════════════════════════════╗");
 	console.error("║  Choreograph Bwrap Sandbox Management Spike     ║");
 	console.error("╚══════════════════════════════════════════════════╝");
@@ -6086,6 +6090,7 @@ export async function main() {
 
 	const workflowTails = new Set<Promise<void>>();
 	const ctx: AppContext = {
+		...(options.conversationHold ? { conversationHold: options.conversationHold } : {}),
 		chatVoiceMarket,
 		sandboxMode,
 		openRouterKeyStore,
