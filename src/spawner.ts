@@ -10,7 +10,17 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	chownSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -108,6 +118,7 @@ import {
 } from "./agent-runtime/result-validation.js";
 import { parseRlmHostError, type RlmHostError } from "./agent-runtime/rlm-control-contract.js";
 import { AGENT_SESSION_SEMANTIC_EVENT_SCHEMA, mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
+import { ASSUMED_CONTEXT_WINDOW } from "./agent-runtime/conversation-window.js";
 import { renderSessionThreadTurn, sessionThreadTurnOfPayload } from "./agent-runtime/session-thread.js";
 import { SittingWatch, sittingWallClockWords } from "./agent-runtime/sitting-watch.js";
 import { toolFailureLogLine } from "./agent-runtime/tool-error-summary.js";
@@ -2343,6 +2354,7 @@ export class SandboxSpawner {
 				intent,
 				await_initial_command: request.await_initial_command ?? config.await_initial_command,
 				...(config.initial_command_id ? { initial_command_id: config.initial_command_id } : {}),
+				...(config.opening_window ? { opening_window: config.opening_window } : {}),
 				messages,
 				system_prompt: resolvedSystemPrompt,
 				...(contentAuthority ? { verified_execution_capsule: contentAuthority } : {}),
@@ -4155,6 +4167,10 @@ export class SandboxSpawner {
 				}
 			}
 			const workflowRuntime = this.workflowRuntime;
+			await workflowRuntime.conversations.noteContextWindow(
+				admitted.session_id,
+				positiveModelInteger(trustedModel.contextWindow, ASSUMED_CONTEXT_WINDOW),
+			);
 			const reservationInput: ReserveAgentSessionInferenceBudgetInput = {
 				fundingSource: selectedCredential.fundingSource,
 				generation: admitted.generation,
@@ -4230,6 +4246,13 @@ export class SandboxSpawner {
 				},
 			};
 			void this.wakeAgentSessionFamilyProjection();
+			captureInferenceRequest({
+				sessionId: admitted.session_id,
+				generation: admitted.generation,
+				requestId,
+				model: trustedModel,
+				context,
+			});
 		} catch (error) {
 			if (error instanceof InsufficientCreditError) await this.surfaceCreditRefusal(active, error);
 			this.writeInferenceResponse(
@@ -4298,7 +4321,7 @@ export class SandboxSpawner {
 						?.openRouterRouting?.max_price;
 					let fallbackTaken = false;
 					const stream = modelName.startsWith("mock:")
-						? proxyMockModel(modelName, active.mockLlmState ?? { requestCount: 0 }, callAbort.signal)
+						? proxyMockModel(modelName, active.mockLlmState ?? { requestCount: 0 }, callAbort.signal, context)
 						: // Provider-keyed egress (CA-1 shared substrate): dispatch on the
 							// model's `provider` (carried per-request), resolve its key from the
 							// registry. An openrouter model is byte-identical to before; a known
@@ -7909,6 +7932,23 @@ function assertOpenRouterRoutingCarried(provider: string, api: unknown): void {
 		throw new Error(
 			`OpenRouter inference must use the openai-completions API, the one that carries provider routing (require_parameters); refused ${String(api)}`,
 		);
+	}
+}
+
+/**
+ * Write a model request as it is sent, when `CHOREOGRAPH_INFERENCE_CAPTURE_DIR` names a directory (unset: nothing is
+ * written). A record for tests: it holds the conversation's words, so it is readable by this user alone.
+ */
+function captureInferenceRequest(request: { readonly sessionId: string } & Record<string, unknown>): void {
+	const root = process.env.CHOREOGRAPH_INFERENCE_CAPTURE_DIR;
+	if (!root) return;
+	try {
+		const directory = join(root, request.sessionId);
+		mkdirSync(directory, { recursive: true, mode: 0o700 });
+		const name = String(readdirSync(directory).length).padStart(6, "0");
+		writeFileSync(join(directory, `${name}.json`), JSON.stringify(request), { mode: 0o600, flag: "wx" });
+	} catch (error) {
+		console.error(`[inference] the request was not captured: ${String(error)}`);
 	}
 }
 

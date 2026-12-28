@@ -29,6 +29,7 @@ import type { AgentSpawnRequest, AgentSpawnResult } from "../../../src/wire-prot
 import { HostBridge, type ResidentCommand, type SteerCommand } from "./bridge.js";
 import { createHostProvider, wireModelFor } from "./host-provider.js";
 import { createHostToolSurface, type HostToolSurface, render, type TerminalState } from "./host-tools.js";
+import { openedOnWindow } from "./opening-window.js";
 import { assertRestorableState, runtimeState } from "./state.js";
 
 /** pi's own tools, never offered here: the body's tools are the host's. */
@@ -157,7 +158,9 @@ export async function runBody(
 					activation.state.sessionHeader as never,
 					...(activation.state.entries as never[]),
 				])
-			: SessionManager.inMemory(cwd);
+			: request.opening_window
+				? openedOnWindow(cwd, request.opening_window, wire.id)
+				: SessionManager.inMemory(cwd);
 		const created = await createAgentSession({
 			cwd,
 			agentDir,

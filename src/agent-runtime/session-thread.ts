@@ -6,6 +6,7 @@
  * The route (`orchestrator.ts`) and the store (`runtime-store.ts`) do the rest.
  */
 
+import type { OpeningWindow } from "./conversation-window.js";
 import type { AgentRuntimeConstraintsV2 } from "./profile.js";
 
 /** The one built-in agent a thread may name. */
@@ -15,6 +16,7 @@ export type SessionThreadBuiltin = (typeof SESSION_THREAD_BUILTINS)[number];
 export const SESSION_THREAD_MAX_TEXT_CHARS = 32_000;
 export const SESSION_THREAD_MAX_CONTEXT = 50;
 export const SESSION_THREAD_MAX_CONTEXT_TEXT_CHARS = 4_000;
+export const SESSION_THREAD_MAX_MEMBERS = 500;
 const IDENTIFIER_MAX_CHARS = 256;
 const SPEAKER_NAME_MAX_CHARS = 128;
 
@@ -68,6 +70,30 @@ export interface SessionThreadSpecV1 {
 	readonly turn: SessionThreadTurnV1;
 	/** The thread's budget, when it gave one: the Session's account opens from it, capped by the binding. */
 	readonly budget?: SessionThreadBudgetV1;
+	/** The conversation this Session continues, when the thread outlives its sessions (`conversation-window.ts`). */
+	readonly conversation?: SessionThreadConversationSpecV1;
+}
+
+/** What the route gives a Session that continues a conversation. `window` and `note` go to the body, never to a row. */
+export interface SessionThreadConversationSpecV1 {
+	readonly key: {
+		readonly graphOwnerPrincipal: string;
+		readonly graphId: string;
+		readonly agentKey: string;
+		readonly threadKey: string;
+	};
+	/** The opening message's words, as the person said them. */
+	readonly text: string;
+	readonly members?: readonly string[];
+	readonly modeIri?: string;
+	readonly window?: OpeningWindow;
+	readonly note?: string;
+}
+
+/** A caller's word that this thread outlives its sessions, and who is in the room now. */
+export interface SessionThreadConversationRequestV1 {
+	readonly continues: true;
+	readonly members?: readonly string[];
 }
 
 export interface SessionThreadMessageRequestV1 {
@@ -85,6 +111,8 @@ export interface SessionThreadMessageRequestV1 {
 	readonly budget?: SessionThreadBudgetV1;
 	readonly kind?: SessionThreadMessageKind;
 	readonly graphId?: string;
+	/** The thread outlives its sessions. Kept with the thread: a later message need not say it again. */
+	readonly conversation?: SessionThreadConversationRequestV1;
 }
 
 export class SessionThreadFault extends Error {
@@ -113,6 +141,7 @@ const REQUEST_FIELDS = new Set([
 	"budget",
 	"kind",
 	"graphId",
+	"conversation",
 ]);
 
 function invalid(message: string): SessionThreadFault {
@@ -236,6 +265,25 @@ export function parseSessionThreadBudget(value: unknown): SessionThreadBudgetV1 
 	};
 }
 
+function parseConversation(value: unknown): SessionThreadConversationRequestV1 | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (
+		!isRecord(value) ||
+		value.continues !== true ||
+		Object.keys(value).some((key) => !["continues", "members"].includes(key))
+	) {
+		throw invalid("conversation must be {continues: true, members?}");
+	}
+	if (value.members === undefined) return { continues: true };
+	if (!Array.isArray(value.members) || value.members.length > SESSION_THREAD_MAX_MEMBERS) {
+		throw invalid(`conversation.members must be an array of at most ${SESSION_THREAD_MAX_MEMBERS} ids`);
+	}
+	return {
+		continues: true,
+		members: value.members.map((member, index) => identifier(member, `conversation.members[${index}]`)),
+	};
+}
+
 /** Parse `POST /api/agent-sessions`. Malformed input is the caller's 400 with `request_invalid`. */
 export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRequestV1 {
 	if (!isRecord(body)) throw invalid("request body must be an object");
@@ -258,6 +306,7 @@ export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRe
 	const speaker = parseSpeaker(body.speaker);
 	const context = parseContext(body.context);
 	const budget = parseSessionThreadBudget(body.budget);
+	const conversation = parseConversation(body.conversation);
 	return {
 		agent: parseSessionThreadAgentRef(body.agent),
 		threadKey: identifier(body.threadKey, "threadKey"),
@@ -272,6 +321,7 @@ export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRe
 		...(budget ? { budget } : {}),
 		...(kind === undefined ? {} : { kind: kind as SessionThreadMessageKind }),
 		...(graphId === undefined ? {} : { graphId: (graphId as string).trim() }),
+		...(conversation ? { conversation } : {}),
 	};
 }
 
@@ -280,7 +330,7 @@ export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRe
  * fields beside it (never folded into the text; `renderSessionThreadTurn` renders them for the model at delivery).
  */
 export function sessionThreadCommandPayload(
-	request: Pick<SessionThreadMessageRequestV1, "text" | "speaker" | "context" | "eventId" | "clientId">,
+	request: Pick<SessionThreadMessageRequestV1, "text" | "speaker" | "context" | "eventId" | "clientId" | "conversation">,
 ): Record<string, unknown> {
 	return {
 		text: request.text,
@@ -288,6 +338,7 @@ export function sessionThreadCommandPayload(
 		speaker: request.speaker ?? { name: request.clientId.slice(0, SPEAKER_NAME_MAX_CHARS) },
 		...(request.context ? { context: request.context } : {}),
 		...(request.eventId ? { eventId: request.eventId } : {}),
+		...(request.conversation?.members ? { members: request.conversation.members } : {}),
 	};
 }
 

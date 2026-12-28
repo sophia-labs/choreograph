@@ -108,6 +108,12 @@ import {
 	appendCommandTranscript,
 	appendNodeResultTranscript,
 } from "./session-transcript.js";
+import {
+	CONVERSATION_SCHEMA,
+	ConversationStore,
+	openConversationSessionTx,
+	recordConversationEventTx,
+} from "./conversation-store.js";
 import type { AgentNodeResult, AgentNodeSpec, WorkflowTerminalStatus } from "./types.js";
 
 /** `stopping`: a stop was asked for and the run's live sittings are being ended; it becomes `stopped`. */
@@ -1669,6 +1675,12 @@ export interface ChatBackfillCandidate {
 }
 
 export class WorkflowRuntimeStore extends LibsqlStore {
+	/** Conversations that outlive their sessions (`conversation-store.ts`), in this store's database. */
+	readonly conversations = new ConversationStore(
+		(statement) => this.read(statement),
+		(body) => this.tx((tx) => body(tx as never), "CAS"),
+	);
+
 	constructor(databasePath: string) {
 		super(databasePath, {
 			snapshotName: "workflow-runtime",
@@ -1679,6 +1691,7 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 	protected async createSchema(): Promise<void> {
 		await this.db.batch(
 			[
+				...CONVERSATION_SCHEMA,
 				`CREATE TABLE IF NOT EXISTS workflow_instances (
 					run_id             TEXT PRIMARY KEY,
 					workflow_name      TEXT NOT NULL,
@@ -4329,6 +4342,9 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 				ts: input.now,
 				payload: { ...eventPayload, documentRevision: documentOp.rev, documentChangeId: documentOp.change_id },
 			});
+			if (input.spec.sessionThread) {
+				await openConversationSessionTx(tx as never, input.sessionId, input.spec.sessionThread, input.now);
+			}
 			// A chat thread's Session opens its account from the thread's budget, capped by its binding
 			// (`sessionThreadAccountLimit`); every later check of the account expects that limit.
 			const threadBudget = input.spec.sessionThread?.budget;
@@ -19172,6 +19188,7 @@ async function appendAgentSessionEventTx(
 	sessionId: string,
 	event: { type: string; ts: number; causationId?: string; commandId?: string; payload?: unknown },
 ): Promise<AgentSessionEvent> {
+	const payload = await recordConversationEventTx(tx, sessionId, event);
 	const result = await tx.execute({
 		sql: `
 			INSERT INTO agent_session_events
@@ -19187,7 +19204,7 @@ async function appendAgentSessionEventTx(
 			event.type,
 			event.causationId ?? null,
 			event.commandId ?? null,
-			event.payload === undefined ? null : JSON.stringify(event.payload),
+			payload === undefined ? null : JSON.stringify(payload),
 			sessionId,
 		],
 	});
@@ -19211,7 +19228,7 @@ async function appendAgentSessionEventTx(
 		type: event.type,
 		causation_id: event.causationId ?? null,
 		command_id: event.commandId ?? null,
-		payload: event.payload,
+		payload,
 	};
 }
 

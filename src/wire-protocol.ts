@@ -3,6 +3,7 @@
  * Prime agents use `choreograph.prime-host-bridge.v1` exclusively.
  */
 
+import type { OpeningWindow } from "./agent-runtime/conversation-window.js";
 import type { VerifiedExecutionCapsuleV1 } from "./agent-runtime/content-authority-contract.js";
 import type { AgentEmbodimentV1, RuntimeOverlayRole } from "./agent-runtime/evolution.js";
 import type { MeaningfulObjectRefV1 } from "./agent-runtime/meaningful-object.js";
@@ -91,6 +92,8 @@ export interface AgentSpawnRequest {
 	await_initial_command?: true;
 	/** The command the invocation's own first message answers (a chat thread's opening message): its turn events name it. */
 	initial_command_id?: string;
+	/** What a continuing conversation's new session opens on, ahead of its first message (never with a restore). */
+	opening_window?: OpeningWindow;
 	messages?: unknown[];
 	system_prompt?: string;
 	/** Sealed I-authority receipt/capsule; Prime must derive its system prompt and skills only from this value. */
@@ -422,6 +425,8 @@ export interface AgentWorkerConfig {
 	await_initial_command?: true;
 	/** The command the first message answers, when a chat thread opened the session with it. */
 	initial_command_id?: string;
+	/** The turns a continuing conversation's new session opens on. */
+	opening_window?: OpeningWindow;
 	runtime_binding?: AgentRuntimeBindingV2;
 	runtime_binding_digest?: string;
 	agent_ontology?: AgentOntologyBindingV1;

@@ -106,8 +106,11 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 		// the note, `spec.prompt` (the transcript, the title, the sandbox's intent) keeps the person's words.
 		// A chat thread's opening message reaches the model with who said it and the thread messages around it
 		// (`session-thread.ts`); the transcript keeps the words alone, as for every later message.
+		// A continuing conversation's new session reads the date and how long since she last spoke ahead of it.
+		const conversation = spec.restoreState || spec.awaitInitialCommand ? undefined : spec.sessionThread?.conversation;
+		const threadPrompt = renderSessionThreadTurn(spec.prompt, spec.sessionThread?.turn);
 		const modelPrompt = turnTextForModel(
-			renderSessionThreadTurn(spec.prompt, spec.sessionThread?.turn),
+			conversation?.note ? `${conversation.note}\n\n${threadPrompt}` : threadPrompt,
 			spec.contextRefs,
 		);
 		const baseWorkerConfig: AgentWorkerConfig = {
@@ -122,6 +125,9 @@ export function makeNodeRunner(deps: NodeRunnerDeps): NodeRunner {
 			restore_state: spec.restoreState,
 			await_initial_command: spec.awaitInitialCommand,
 			...(spec.sessionThread ? { initial_command_id: spec.sessionThread.openingCommandId } : {}),
+			...(conversation?.window && conversation.window.turns.length > 0
+				? { opening_window: conversation.window }
+				: {}),
 			runtime_binding: semantic.runtime,
 			runtime_binding_digest: semantic.runtimeDigest,
 			agent_ontology: semantic.ontology,

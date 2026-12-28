@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ProxyAssistantMessageEvent } from "./wire-protocol.js";
 import { ZERO_USAGE } from "./wire-protocol.js";
 
@@ -9,6 +10,8 @@ export async function* proxyMockModel(
 	modelName: string,
 	state: MockLlmState,
 	signal?: AbortSignal,
+	/** The request as sent, for the one model that answers with a digest of it (`mock:recollect`). */
+	context?: unknown,
 ): AsyncGenerator<ProxyAssistantMessageEvent> {
 	switch (modelName) {
 		case "mock:done":
@@ -36,6 +39,35 @@ export async function* proxyMockModel(
 		case "mock:text":
 			state.requestCount++;
 			yield* emitTextSequence("Mock sandbox text response.");
+			return;
+
+		// Text that reports usage: `mock:metered:<n>` counts n input tokens for every call, `mock:metered:<a>-<b>` a for
+		// the body's first call, b for its second and later ones.
+		case modelName.startsWith("mock:metered:") ? modelName : "\u0000": {
+			const counts = modelName.slice("mock:metered:".length).split("-").map(Number);
+			const input = counts[Math.min(state.requestCount, counts.length - 1)] ?? 0;
+			if (!Number.isSafeInteger(input) || input < 0) throw new Error(`${modelName} names no token count`);
+			state.requestCount++;
+			yield* emitTextSequence(`Mock metered response ${state.requestCount}.`, "stop", {
+				...ZERO_USAGE,
+				input,
+				totalTokens: input,
+			});
+			return;
+		}
+
+		// An answer cut off by the output limit.
+		case "mock:cut":
+			state.requestCount++;
+			yield* emitTextSequence("Mock answer that stops in the mid", "length");
+			return;
+
+		// An answer that names the request it was given, so each is distinct and traceable.
+		case "mock:recollect":
+			state.requestCount++;
+			yield* emitTextSequence(
+				`Mock recollection of ${createHash("sha256").update(JSON.stringify(context ?? null)).digest("hex")}.`,
+			);
 			return;
 
 		// A slow answer (a test of ending a running turn): it waits, abortably, before it speaks. `mock:slow` waits
@@ -796,12 +828,16 @@ async function* emitToolCall(
 	yield { type: "done", reason: "toolUse", usage: ZERO_USAGE };
 }
 
-async function* emitTextSequence(text: string): AsyncGenerator<ProxyAssistantMessageEvent> {
+async function* emitTextSequence(
+	text: string,
+	reason: "stop" | "length" = "stop",
+	usage: typeof ZERO_USAGE = ZERO_USAGE,
+): AsyncGenerator<ProxyAssistantMessageEvent> {
 	yield { type: "start" };
 	yield { type: "text_start", contentIndex: 0 };
 	yield { type: "text_delta", contentIndex: 0, delta: text };
 	yield { type: "text_end", contentIndex: 0 };
-	yield { type: "done", reason: "stop", usage: ZERO_USAGE };
+	yield { type: "done", reason, usage };
 }
 
 async function* emitAlternatingIpythonStep(
