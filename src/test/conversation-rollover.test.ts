@@ -39,7 +39,9 @@ describe("a conversation under a turn budget", { concurrency: false }, () => {
 
 	it("T1: twelve messages under a three-turn session give twelve answers and at least four sessions", async () => {
 		for (let n = 1; n <= 12; n += 1) {
-			const { reply, sessionId, ending } = await compute.ask("!t1", `$t1-${n}`, `message number ${n} <m${n}>`, { budget });
+			const { reply, sessionId, ending } = await compute.ask("!t1", `$t1-${n}`, `message number ${n} <m${n}>`, {
+				budget,
+			});
 			assert.equal(ending.type, "message.completed", JSON.stringify(ending));
 			assert.equal(reply.body.created, n % 3 === 1, `message ${n}`);
 			assert.equal(reply.body.rolled, n > 1 && n % 3 === 1, `message ${n}`);
@@ -205,13 +207,20 @@ describe("a conversation whose turn is cut short, and one pi compacts", { concur
 		const sent = compute.captured(again.sessionId)[0]?.context.messages.map(textOf) ?? [];
 		assert.equal(sent.length, 3);
 		assert.equal(sent.filter((words) => words.includes("second words")).length, 1);
-		assert.deepEqual((await marks(compute, "!cut")).map((row) => row.roll_mark), ["cut", null]);
+		assert.deepEqual(
+			(await marks(compute, "!cut")).map((row) => row.roll_mark),
+			["cut", null],
+		);
 	});
 
 	it("replaces a session pi has summarised, and does not carry the summary on", async () => {
 		const budget = { turns: 40, tokens: 500_000 };
 		const long = (n: number) =>
-			Array.from({ length: 27 }, (_, i) => ({ sender: "@ben:home", eventId: `$ctx-${n}-${i}`, text: `${n}w `.repeat(1_300) }));
+			Array.from({ length: 27 }, (_, i) => ({
+				sender: "@ben:home",
+				eventId: `$ctx-${n}-${i}`,
+				text: `${n}w `.repeat(1_300),
+			}));
 		await compute.ask("!pi", "$p1", "first question", { budget, context: long(1) });
 		const second = await compute.ask("!pi", "$p2", "second question", { context: long(2) });
 		const events = (await compute.events(second.sessionId)).map((event) => event.type);
@@ -220,7 +229,10 @@ describe("a conversation whose turn is cut short, and one pi compacts", { concur
 		assert.equal(asked.length, 3, "two answers and pi's own summarising call");
 		const third = await compute.ask("!pi", "$p3", "third question");
 		assert.equal(third.reply.body.rolled, true);
-		assert.deepEqual((await marks(compute, "!pi")).map((row) => row.roll_mark), ["compacted", null]);
+		assert.deepEqual(
+			(await marks(compute, "!pi")).map((row) => row.roll_mark),
+			["compacted", null],
+		);
 		const opened = compute.captured(third.sessionId)[0]?.context.messages.map(textOf) ?? [];
 		assert.ok(opened.some((words) => words.includes("second question")));
 		// The summarising call was the body's third: its answer is in pi's transcript only.
@@ -313,7 +325,8 @@ describe("a conversation across restarts, a crash and a sleep", { concurrency: f
 		await compute.start();
 		// The dead call's lease must run out; the edge sends the same message again until it is answered.
 		let reply = await compute.say("!kill", "$k3", "word 3");
-		for (let attempt = 0; reply.status === 503 && attempt < 5; attempt += 1) reply = await compute.say("!kill", "$k3", "word 3");
+		for (let attempt = 0; reply.status === 503 && attempt < 5; attempt += 1)
+			reply = await compute.say("!kill", "$k3", "word 3");
 		assert.equal(reply.status, 202, JSON.stringify(reply.body));
 		assert.equal(reply.body.rolled, true);
 		assert.equal((await compute.ending(reply.body.sessionId, "$k3")).type, "message.completed");

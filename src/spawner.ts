@@ -69,6 +69,7 @@ import {
 	createContentAuthorityAdmissionPort,
 	isSealedVerifiedExecutionCapsule,
 } from "./agent-runtime/content-authority-runtime.js";
+import { ASSUMED_CONTEXT_WINDOW } from "./agent-runtime/conversation-window.js";
 import {
 	type AgentEmbodimentV1,
 	digestAgentEmbodiment,
@@ -118,7 +119,6 @@ import {
 } from "./agent-runtime/result-validation.js";
 import { parseRlmHostError, type RlmHostError } from "./agent-runtime/rlm-control-contract.js";
 import { AGENT_SESSION_SEMANTIC_EVENT_SCHEMA, mirrorAgentSessionEvent } from "./agent-runtime/session-event-mirror.js";
-import { ASSUMED_CONTEXT_WINDOW } from "./agent-runtime/conversation-window.js";
 import { renderSessionThreadTurn, sessionThreadTurnOfPayload } from "./agent-runtime/session-thread.js";
 import { SittingWatch, sittingWallClockWords } from "./agent-runtime/sitting-watch.js";
 import { toolFailureLogLine } from "./agent-runtime/tool-error-summary.js";

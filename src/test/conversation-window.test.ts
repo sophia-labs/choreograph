@@ -142,7 +142,11 @@ describe("the conversation window", () => {
 		const call = (reportedTokens: number) => ({ ...use, lastCall: { estimatedInputTokens: 90_000, reportedTokens } });
 		assert.equal(conversationRollReason(settings, call(76_800), 10), null);
 		assert.equal(conversationRollReason(settings, call(76_801), 10), "context");
-		assert.equal(conversationRollReason(settings, call(0), 10), "context", "nothing reported: the estimate stands in");
+		assert.equal(
+			conversationRollReason(settings, call(0), 10),
+			"context",
+			"nothing reported: the estimate stands in",
+		);
 	});
 
 	it("has no daily limit unless one is set, and refuses a setting that is not a positive number", () => {

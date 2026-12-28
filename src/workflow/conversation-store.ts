@@ -301,7 +301,11 @@ async function recordSaidTx(
 export async function openConversationSessionTx(
 	tx: Tx,
 	sessionId: string,
-	thread: { readonly openingCommandId: string; readonly turn: SessionThreadTurnV1; readonly conversation?: SessionThreadConversationSpecV1 },
+	thread: {
+		readonly openingCommandId: string;
+		readonly turn: SessionThreadTurnV1;
+		readonly conversation?: SessionThreadConversationSpecV1;
+	},
 	now: number,
 ): Promise<void> {
 	const conversation = thread.conversation;
@@ -379,7 +383,10 @@ async function recordDidTx(
 		entryId: `did:${commandId}:${Number(seen.rows[0]?.n ?? 0) + 1}`,
 		kind: "did",
 		commandId,
-		text: `${name.replace(/[\s[\]"]+/g, " ").trim().slice(0, 100)}${name && more > 1 ? ` and ${more - 1} more` : ""}`,
+		text: `${name
+			.replace(/[\s[\]"]+/g, " ")
+			.trim()
+			.slice(0, 100)}${name && more > 1 ? ` and ${more - 1} more` : ""}`,
 		at,
 		tool,
 		ok,
@@ -388,7 +395,10 @@ async function recordDidTx(
 
 /** The session's own account refused or overran a call; a person's empty credit balance is another matter. */
 function cutByAccount(message: string): boolean {
-	return /budget is exhausted|budget cannot admit|budget exceeded|budget_exhausted/i.test(message) && !/credit/i.test(message);
+	return (
+		/budget is exhausted|budget cannot admit|budget exceeded|budget_exhausted/i.test(message) &&
+		!/credit/i.test(message)
+	);
 }
 
 /**

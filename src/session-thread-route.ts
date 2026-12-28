@@ -474,9 +474,9 @@ async function settleThreadMessage(
 					"a thread an Agent speaks in first must name its driver, the person who started it",
 				);
 			}
-			const openingKind =
-				inherited && message.kind === "chime" ? message.kind : openingKindOf(message, driver);
-			const budget = message.budget ?? (settings ? (thread?.budget as SessionThreadBudgetV1 | undefined) : undefined);
+			const openingKind = inherited && message.kind === "chime" ? message.kind : openingKindOf(message, driver);
+			const budget =
+				message.budget ?? (settings ? (thread?.budget as SessionThreadBudgetV1 | undefined) : undefined);
 			const claimed = await deps.runtime.claimSessionThreadStart(key, {
 				ownerUserId: deps.ownerUserId,
 				clientId: driver,
@@ -587,7 +587,11 @@ async function rolloverDue(
 		if (!(await runtime.conversations.awaitsAnswer(sessionId))) return { reason };
 		if (now() >= until) {
 			return reason === "withdrawn"
-				? fault(503, "conversation_busy", "a turn is still running in a session that must be replaced; send this again")
+				? fault(
+						503,
+						"conversation_busy",
+						"a turn is still running in a session that must be replaced; send this again",
+					)
 				: null;
 		}
 		await sleep(POLL_MS);
@@ -629,7 +633,9 @@ async function conversationSpec(
 ): Promise<SessionThreadConversationSpecV1> {
 	const { conversations } = deps.runtime;
 	const last = (await conversations.listSessions(key)).at(-1);
-	const limit = last ? (await deps.runtime.readAgentSessionBudgetSnapshot(last.sessionId))?.account.limit.tokens : undefined;
+	const limit = last
+		? (await deps.runtime.readAgentSessionBudgetSnapshot(last.sessionId))?.account.limit.tokens
+		: undefined;
 	const account = Math.min(message.budget?.tokens ?? Number.POSITIVE_INFINITY, limit ?? Number.POSITIVE_INFINITY);
 	const compiled = compileConversationWindow({
 		entries: await conversations.listEntries(key),

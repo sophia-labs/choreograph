@@ -104,16 +104,16 @@ import {
 	verifyAgentSessionScheduleGrantBinding,
 } from "./agent-session-schedule-grant.js";
 import {
-	agentSessionCommandActivationId,
-	appendCommandTranscript,
-	appendNodeResultTranscript,
-} from "./session-transcript.js";
-import {
 	CONVERSATION_SCHEMA,
 	ConversationStore,
 	openConversationSessionTx,
 	recordConversationEventTx,
 } from "./conversation-store.js";
+import {
+	agentSessionCommandActivationId,
+	appendCommandTranscript,
+	appendNodeResultTranscript,
+} from "./session-transcript.js";
 import type { AgentNodeResult, AgentNodeSpec, WorkflowTerminalStatus } from "./types.js";
 
 /** `stopping`: a stop was asked for and the run's live sittings are being ended; it becomes `stopped`. */

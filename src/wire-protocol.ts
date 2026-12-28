@@ -3,8 +3,8 @@
  * Prime agents use `choreograph.prime-host-bridge.v1` exclusively.
  */
 
-import type { OpeningWindow } from "./agent-runtime/conversation-window.js";
 import type { VerifiedExecutionCapsuleV1 } from "./agent-runtime/content-authority-contract.js";
+import type { OpeningWindow } from "./agent-runtime/conversation-window.js";
 import type { AgentEmbodimentV1, RuntimeOverlayRole } from "./agent-runtime/evolution.js";
 import type { MeaningfulObjectRefV1 } from "./agent-runtime/meaningful-object.js";
 import type { AgentOntologyBindingV1 } from "./agent-runtime/ontology-binding.js";

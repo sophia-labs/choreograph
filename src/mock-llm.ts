@@ -66,7 +66,9 @@ export async function* proxyMockModel(
 		case "mock:recollect":
 			state.requestCount++;
 			yield* emitTextSequence(
-				`Mock recollection of ${createHash("sha256").update(JSON.stringify(context ?? null)).digest("hex")}.`,
+				`Mock recollection of ${createHash("sha256")
+					.update(JSON.stringify(context ?? null))
+					.digest("hex")}.`,
 			);
 			return;
 

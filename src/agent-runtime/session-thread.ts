@@ -330,7 +330,10 @@ export function parseSessionThreadMessage(body: unknown): SessionThreadMessageRe
  * fields beside it (never folded into the text; `renderSessionThreadTurn` renders them for the model at delivery).
  */
 export function sessionThreadCommandPayload(
-	request: Pick<SessionThreadMessageRequestV1, "text" | "speaker" | "context" | "eventId" | "clientId" | "conversation">,
+	request: Pick<
+		SessionThreadMessageRequestV1,
+		"text" | "speaker" | "context" | "eventId" | "clientId" | "conversation"
+	>,
 ): Record<string, unknown> {
 	return {
 		text: request.text,

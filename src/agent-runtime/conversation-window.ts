@@ -460,11 +460,14 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 	});
 	const ids = (some: readonly Item[]): string[] =>
 		some.flatMap(({ exchange }) =>
-			[...exchange.context, exchange.said, ...exchange.did, exchange.end].flatMap((entry) => (entry ? [entry.entryId] : [])),
+			[...exchange.context, exchange.said, ...exchange.did, exchange.end].flatMap((entry) =>
+				entry ? [entry.entryId] : [],
+			),
 		);
 	return {
 		window: { schema: "choreograph.opening-window.v1", turns },
-		lastAnsweredAt: [...items].reverse().find((item) => item.exchange.end?.kind === "answered")?.exchange.end?.at ?? null,
+		lastAnsweredAt:
+			[...items].reverse().find((item) => item.exchange.end?.kind === "answered")?.exchange.end?.at ?? null,
 		headEntryIds: ids(items.slice(0, until)),
 		olderEntryIds: ids(items.slice(shown, from)),
 		tailEntryIds: ids(items.slice(from)),
@@ -478,7 +481,11 @@ export function openingNote(now: number, lastAnsweredAt: number | null): string 
 	if (lastAnsweredAt === null) return `[It is ${date}.]`;
 	const minutes = Math.max(0, Math.round((now - lastAnsweredAt) / 60_000));
 	const [amount, unit] =
-		minutes < 60 ? [minutes, "minute"] : minutes < 2_880 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1_440), "day"];
+		minutes < 60
+			? [minutes, "minute"]
+			: minutes < 2_880
+				? [Math.round(minutes / 60), "hour"]
+				: [Math.round(minutes / 1_440), "day"];
 	return minutes < 1
 		? `[It is ${date}. You last spoke just now.]`
 		: `[It is ${date}. You last spoke ${amount} ${unit}${amount === 1 ? "" : "s"} ago.]`;
