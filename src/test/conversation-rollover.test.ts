@@ -127,11 +127,38 @@ describe("a conversation under a turn budget", { concurrency: false }, () => {
 		);
 		assert.equal(both[0]!.body.sessionId, both[1]!.body.sessionId);
 		assert.equal(both.filter((reply) => reply.body.rolled).length, 1);
-		// Whoever's message opened it, the conversation keeps its driver.
-		assert.equal(both[1]!.body.driver, "@ana:home");
 		for (const [index, id] of ["$t1-16", "$t1-17"].entries()) {
 			assert.equal((await compute.ending(both[index]!.body.sessionId, id)).type, "message.completed");
 		}
+	});
+
+	it("takes messages that race in turn: a session never holds more than its turns", async () => {
+		for (const n of [1, 2]) await compute.ask("!race", `$r${n}`, `filler ${n}`, { budget });
+		const ids = ["$r3", "$r4", "$r5"];
+		const replies = await Promise.all(ids.map((id) => compute.say("!race", id, `race ${id}`)));
+		for (const [index, id] of ids.entries()) {
+			assert.equal(replies[index]?.status, 202, JSON.stringify(replies[index]?.body));
+			assert.equal((await compute.ending(replies[index]?.body.sessionId, id)).type, "message.completed");
+		}
+		const held = await compute.rows(
+			`SELECT COUNT(*) AS n FROM conversation_entries WHERE thread_key = '!race' AND kind = 'said'
+			  GROUP BY session_id ORDER BY MIN(ordinal)`,
+		);
+		assert.deepEqual(
+			held.map((row) => row.n),
+			[3, 2],
+		);
+	});
+
+	it("keeps its driver when someone else's message opens the new session", async () => {
+		await compute.ask("!guest", "$g1", "mine", { budget: { turns: 1, tokens: 400_000 } });
+		const { reply } = await compute.ask("!guest", "$g2", "me too", {
+			clientId: "@ben:home",
+			speaker: { name: "Ben" },
+		});
+		assert.equal(reply.body.rolled, true);
+		assert.equal(reply.body.driver, "@ana:home");
+		assert.equal(reply.body.command.kind, "chime");
 	});
 
 	it("gives two conversations of one graph their own windows", async () => {
