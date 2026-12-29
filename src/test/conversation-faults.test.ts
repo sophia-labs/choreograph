@@ -93,6 +93,22 @@ describe("a message that meets a rollover", { concurrency: false }, () => {
 		assert.equal((await compute.ending(reply.body.sessionId, "$b2")).type, "message.completed");
 	});
 
+	it("tells one who may not replace a closed session so at once", async () => {
+		const { sessionId } = await compute.ask("!g", "$g1", "one", { budget: wide });
+		// The conversation of a graph's agent, whose next session needs the owner's proof; no caller here has one.
+		for (const table of ["agent_session_threads", "agent_session_thread_commands", "conversation_sessions"]) {
+			await compute.execute(`UPDATE ${table} SET agent_key = 'definition:doc-g' WHERE thread_key = '!g'`);
+		}
+		await compute.execute({
+			sql: "UPDATE conversation_sessions SET closing_at = 1, roll_mark = 'turns' WHERE session_id = ?",
+			args: [sessionId],
+		});
+		const began = Date.now();
+		const refused = await compute.say("!g", "$g2", "two", { agent: { definitionDocumentId: "doc-g" } });
+		assert.deepEqual([refused.status, refused.body.code], [409, "session_ended"], JSON.stringify(refused.body));
+		assert.ok(Date.now() - began < 5_000, `${Date.now() - began} ms`);
+	});
+
 	it("gives a message to the successor when its session ends under it", async () => {
 		const { sessionId } = await compute.ask("!c", "$c1", "one", { budget: wide });
 		const next = compute.say("!c", "$c2", "two");
@@ -262,6 +278,8 @@ describe("a conversation whose Compute is killed", { concurrency: false }, () =>
 				JSON.stringify(retry.body),
 			);
 		}
+		const [handed] = await compute.rows("SELECT state FROM agent_session_commands WHERE command_id = '$x2'");
+		assert.equal(handed?.state, "failed", "no body grown later may be handed it again");
 		const again = await compute.ask("!x", "$x2~2", "word 2");
 		assert.equal(again.ending.type, "message.completed");
 		assert.equal(again.reply.body.rolled, true);
@@ -280,6 +298,33 @@ describe("a conversation whose Compute is killed", { concurrency: false }, () =>
 			]);
 			return row?.lifecycle_state === "closed";
 		});
+	});
+
+	it("does not ask again for a message whose session a person cancelled", async () => {
+		await compute.ask("!stop", "$p1", "word 1", { budget: wide });
+		const { body } = await compute.say("!stop", "$p2", "word 2");
+		await until("the turn starts", async () =>
+			(await compute.events(body.sessionId)).some(
+				(event) => event.type === "turn.started" && event.payload?.value?.commandId === "$p2",
+			),
+		);
+		const cancel = { requestId: "person", reason: "stop" };
+		assert.ok((await compute.call("POST", `/api/agent-sessions/${body.sessionId}/cancel`, cancel)).status < 300);
+		await compute.stop("SIGKILL");
+		await compute.start();
+		await until(
+			"the session is over",
+			async () => {
+				const [row] = await compute.rows("SELECT lifecycle_state FROM agent_sessions WHERE session_id = ?", [
+					body.sessionId,
+				]);
+				return row?.lifecycle_state === "closed";
+			},
+			60_000,
+		);
+		const retry = await compute.say("!stop", "$p2", "word 2");
+		assert.deepEqual([retry.body.command.state, retry.body.command.rollover], ["cancelled", undefined]);
+		assert.equal((await entries(compute, "!stop")).at(-1)?.code, "cancelled");
 	});
 
 	it("shows a message lost in mid-turn as cut to the message that follows it, asked again or not", async () => {

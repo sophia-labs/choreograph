@@ -127,6 +127,10 @@ export interface ConversationSessionRow {
 
 /** The code of a `cut` written for a message whose session ended (a crash, a fault) without an ending for it. */
 export const SESSION_ENDED_CODE = "session_ended";
+/** The same when a person cancelled the session: nobody is told to send that message again. */
+export const CANCELLED_CODE = "cancelled";
+/** The request id a rollover cancels its spent session with; any other in that table is a person's. */
+export const ROLLOVER_REQUEST_ID = "conversation-rollover";
 /** `roll_mark` of a session whose opening call died before the thread was bound to it. */
 const LOST = "lost";
 
@@ -623,12 +627,19 @@ export class ConversationStore {
 		});
 	}
 
-	/** Sessions whose opening call died before the thread was bound to them. Ask only while holding the thread's claim. */
+	/**
+	 * Sessions whose opening call died before the thread was bound to them, and those once marked so that are not over
+	 * yet (Compute died before it ended them; ending one twice is safe). Ask only while holding the thread's claim.
+	 */
 	async takeLostSessions(key: ConversationKey, now: number): Promise<string[]> {
 		return this.tx(async (tx) => {
 			const found = await tx.execute({
 				sql: `UPDATE conversation_sessions SET roll_mark = ?
-				       WHERE ${WHERE_KEY} AND roll_mark IS NOT ?
+				       WHERE ${WHERE_KEY}
+				         AND (roll_mark IS NOT ? OR NOT EXISTS (
+				               SELECT 1 FROM agent_sessions AS session
+				                WHERE session.session_id = conversation_sessions.session_id
+				                  AND session.lifecycle_state IN ('closed', 'faulted')))
 				         AND NOT EXISTS (SELECT 1 FROM agent_session_threads AS thread
 				                          WHERE conversation_sessions.session_id IN (thread.session_id, thread.previous_session_id))
 				         AND NOT EXISTS (SELECT 1 FROM agent_session_thread_commands AS command
@@ -683,6 +694,17 @@ export class ConversationStore {
 			});
 			if (left.rows.length === 0) return;
 			if (!ended) await closeTx(tx, sessionId, "crashed", now);
+			const stopped = await tx.execute({
+				sql: "SELECT 1 FROM agent_session_cancellation_requests WHERE session_id = ? AND request_id <> ? LIMIT 1",
+				args: [sessionId, ROLLOVER_REQUEST_ID],
+			});
+			const code = stopped.rows[0] ? CANCELLED_CODE : SESSION_ENDED_CODE;
+			// What its body was handed is over too: a body grown again by other means must not be handed it once more.
+			await tx.execute({
+				sql: `UPDATE agent_session_commands SET state = ?, error = ?, completed_at = ?
+				       WHERE session_id = ? AND state = 'delivered'`,
+				args: [stopped.rows[0] ? "cancelled" : "failed", code, now, sessionId],
+			});
 			for (const row of left.rows) {
 				const commandId = String(row.command_id);
 				await appendEntryTx(tx, session, {
@@ -690,12 +712,21 @@ export class ConversationStore {
 					kind: "cut",
 					commandId,
 					text: "",
-					code: SESSION_ENDED_CODE,
+					code,
 					at: now,
 				});
 			}
 			await closeOpenRunTx(tx, session, now);
 		});
+	}
+
+	/** Whether a message was lost with a session a person cancelled. */
+	async wasCancelled(key: ConversationKey, commandId: string): Promise<boolean> {
+		const found = await this.read({
+			sql: `SELECT 1 FROM conversation_entries WHERE ${WHERE_KEY} AND entry_id = ? AND code = ?`,
+			args: [...keyArgs(key), `cut:${commandId}`, CANCELLED_CODE],
+		});
+		return found.rows.length > 0;
 	}
 
 	/** Whether a message's turn was cut in a way that a second try in a new session can mend. */

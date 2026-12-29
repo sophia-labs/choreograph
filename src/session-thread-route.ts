@@ -39,6 +39,7 @@ import {
 	sessionThreadInvocations,
 	speakerIsAgent,
 } from "./agent-runtime/session-thread.js";
+import { ROLLOVER_REQUEST_ID } from "./workflow/conversation-store.js";
 import { getWorkflow } from "./workflow/registry.js";
 import type { SessionThreadKey, SessionThreadRecord, WorkflowRuntimeStore } from "./workflow/runtime-store.js";
 import { WORKSPACE_CHAT_WORKFLOW_NAME } from "./workflow/workspace-chat.js";
@@ -303,6 +304,7 @@ async function answerFor(
 	const replaced = input.opening && at > 0 ? sessions[at - 1]?.sessionId : undefined;
 	// Its turn was cut short, by the account or by a crash: a second try is answered in a new session.
 	const again = at >= 0 && (await deps.runtime.conversations.mayTryAgain(key, input.commandId));
+	const stopped = at >= 0 && !again && (await deps.runtime.conversations.wasCancelled(key, input.commandId));
 	return {
 		status: input.duplicate ? 200 : 202,
 		body: {
@@ -316,7 +318,9 @@ async function answerFor(
 				kind: input.kind,
 				state: again
 					? "failed"
-					: await commandStateOf(deps.runtime, input.sessionId, input.commandId, input.opening),
+					: stopped
+						? "cancelled"
+						: await commandStateOf(deps.runtime, input.sessionId, input.commandId, input.opening),
 				...(again ? { rollover: true } : {}),
 			},
 			agent: identity.agent,
@@ -546,7 +550,8 @@ async function settleThreadMessage(
 		const answer = await continueThreadSession(request, deps, key, thread, message, settings !== undefined);
 		if (settings && answer.body.code === "session_ended") {
 			// The session ended, or closed for a rollover, after it was looked at: this message is its successor's.
-			// Only one who may not open that successor meets the refusal for long, and is told so.
+			// One who may not open that successor is told so at once: whoever may is waiting behind this message.
+			if (!mayReplace(deps, thread, message)) return answer;
 			refusedSince ??= now();
 			if (now() - refusedSince < SESSION_START_WAIT_MS) {
 				await pause(POLL_MS);
@@ -675,7 +680,7 @@ async function endSession(
 	if (liveness === null || liveness === "ended") return undefined;
 	if (reason) await deps.runtime.conversations.markConversationRoll(sessionId, reason);
 	const cancel = syntheticRequest(request, "POST", `/api/agent-sessions/${encodeURIComponent(sessionId)}/cancel`, {
-		requestId: "conversation-rollover",
+		requestId: ROLLOVER_REQUEST_ID,
 		reason: "the conversation goes on in a new session",
 	});
 	const response = capturingResponse();

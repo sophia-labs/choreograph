@@ -178,6 +178,21 @@ describe("the conversation window", () => {
 		);
 	});
 
+	it("shows an answer to work the room did not give as her own words, and counts it", () => {
+		const entries = talk(20, (n) => `question ${n} ${"x".repeat(300)}`).filter((entry) => {
+			return entry.entryId !== "said:m10" && entry.entryId !== "said:m19";
+		});
+		const { turns } = compile(entries).window;
+		assert.equal(turns.length, 40);
+		const at = turns.findIndex((turn) => turn.text === "answer 19");
+		assert.equal(turns[at]?.role, "assistant");
+		assert.match(turns[at - 1]?.text ?? "", /^\(No message came from the room here/);
+		const tight = compile(entries, { headTokens: 400, tailTokens: 1_000, lateRawTokens: 400 });
+		assert.ok(tight.lateEntryIds.includes("answered:m10"));
+		const exchanges = tight.lateEntryIds.filter((id) => id.startsWith("answered:")).length;
+		assert.ok(tight.window.turns.some((turn) => turn.text.includes(`, ${exchanges} messages, is not yet`)));
+	});
+
 	it("counts messages, context too, in the line for what is not yet remembered", () => {
 		const entries = talk(30, () => "x".repeat(400)).flatMap((entry) =>
 			entry.kind === "said"
@@ -313,6 +328,13 @@ describe("the conversation's record in the store", () => {
 			await answer(tx, "second", "hi");
 		});
 		assert.equal(await store.conversations.closeForRollover("second", "turns", 2), true);
+	});
+
+	it("hands a lost session over again while it is not over", async () => {
+		await inTx((tx) => open(tx, "forgotten", "definition:eva", "hello"));
+		assert.deepEqual(await store.conversations.takeLostSessions(key("definition:eva"), 2), ["forgotten"]);
+		// Compute dies here, before it ends that session; the next start asks again.
+		assert.deepEqual(await store.conversations.takeLostSessions(key("definition:eva"), 3), ["forgotten"]);
 	});
 
 	it("shows what she did inside her own turn, in order, by name and target", async () => {

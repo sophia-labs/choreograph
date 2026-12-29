@@ -22,6 +22,9 @@ Every table starts with the key: `graph_owner_principal, graph_id, agent_key, th
 | `conversation_recollections` | `id`, `level`, `text`, `first_entry_id`, `last_entry_id`, `source_ids_json`, `room`, `members_json`, `model`, `request_digest`, `request_json`, `stop_reason`, `state` (`kept` `stale`), `created_at` | (key, `id`) |
 | `conversation_sessions` | `session_id`, `opening_command_id`, `mode_iri`, `context_window`, `roll_mark` (`cut` `crashed` `compacted` `withdrawn`, or the reason it was replaced; `lost`: never bound), `closing_at`, `window_size`, `opening_size`, `opened_at` | (`session_id`) |
 
+A store created by an earlier build of this branch lacks the later columns (`code`, `closing_at`, `window_size`,
+`opening_size`) and is discarded; nothing migrates it.
+
 The fourth table is an addition to the plan: it says which conversation a session belongs to, that the key opted in,
 and that a session is to be replaced.
 
@@ -41,6 +44,8 @@ and that a session is to be replaced.
   bound moves, with its context, to the session that takes it next; one that ended with a `cut` stays where it was cut,
   and a message nobody sent again stays under the lost session. Join on `command_id`, never on `session_id`, to find
   what answered a message.
+- An `answered` entry may have no `said`: a `follow_up`, a schedule or a goal gave that work, not the room. Pair the two
+  by `command_id`. The compiler shows such an answer as her own words, after a line saying no message came from the room.
 - The context of a message is stored once, by `eventId`, under the first message that carried it. When a cut try is
   left out of the window for the try that replaced it, the compiler shows that context with the second try.
 - `answered` with an empty text is a turn that chose to say nothing.
@@ -85,6 +90,9 @@ and tools, even where that lies above `rollAtTokens` or the share of the model's
 would open a new session for every message. On such a model pi's own limit (`contextWindow - 16384`) can lie below that
 floor; then pi may summarise first, and a session it summarised is still replaced at the next message.
 
+**One large message.** The check on size looks at the last call and does not add the new message. A single large message
+can therefore pass pi's limit; pi then summarises, and the session is replaced at the next message.
+
 ## One process per store
 
 One Compute process per store is the only supported arrangement: message order in a conversation is kept in that
@@ -110,16 +118,21 @@ processes would still lack is delivery: a message one of them takes for a sessio
 - `conversation_busy`: HTTP 503. Only after a withdrawal, when the running turn did not end within the wait. Retry.
 - **After a crash** no event names the message: its session's stream says `runtime.fault`, some 20 s after Compute is
   back, and may end in `session.faulted`. Send the same `commandId` again.
-  The answer is 200 with `duplicate: true` and `command: {state: "failed", rollover: true}`: Compute has recorded the message as cut, and it is to be sent once more under `<commandId>~2`, as above. Until the fault
-  is known the retry still says `delivered`. The session is not grown again to answer it: it is replaced before the next
+  The answer is 200 with `duplicate: true` and `command: {state: "failed", rollover: true}`: Compute has recorded the
+  message as cut, and it is to be sent once more under `<commandId>~2`, as above. Until the fault is known the retry
+  says `delivered`, which then means "not known yet": keep resending for at least 30 s. The session is not grown again to answer it: it is replaced before the next
   message. (Other work queued in it wakes it instead; then it answers for itself, and the retry says `delivered`.)
   The answer to a retry of a message the account cut says the same.
 - **`session_ended`**, HTTP 409: a conversation's message does not meet it in ordinary use, since Compute gives it to
-  the next session itself. It comes after 30 s to a caller who may not open that session (not the session's owner), and
-  at once, with nothing recorded, to a command sent straight to a replaced session's `/commands` or `/steer`. Send the
-  message to `POST /api/agent-sessions` under the same `commandId`; it is not a duplicate there.
+  the next session itself. It comes at once, with nothing recorded, to a caller who may not open that session (a
+  graph's agent without the owner's proof), and to a command sent straight to a replaced session's `/commands` or
+  `/steer`. Send the message to `POST /api/agent-sessions` under the same `commandId`; it is not a duplicate there.
 - The driver is the conversation's: whoever's message opens the next session, and whatever `driver` it names, it does
   not change.
+- **Match answers by `commandId`,** never by the order they come in: after a crash they may arrive out of order.
+- **To stop a turn, send the `cancel` command** to the session's `/commands`. The `/cancel` route ends the session, and
+  lets the running turn finish. If Compute dies in between, the message is cut with the code `cancelled`; its retry
+  answers `state: "cancelled"` and never `rollover: true`, so nothing a person stopped is sent again.
 - `budget_exhausted` for turns does not come for a conversation: the session is replaced.
 
 ## Settings (read at each use)

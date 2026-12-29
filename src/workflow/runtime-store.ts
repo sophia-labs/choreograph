@@ -10397,6 +10397,8 @@ export class WorkflowRuntimeStore extends LibsqlStore {
 				        JOIN agent_sessions AS session ON session.session_id = schedule.session_id
 				       WHERE schedule.state = 'active' AND schedule.next_fire_at <= ?
 				         AND session.lifecycle_state = 'open'
+				         AND NOT EXISTS (SELECT 1 FROM conversation_sessions AS conversation
+				                          WHERE conversation.session_id = schedule.session_id AND closing_at IS NOT NULL)
 				         AND NOT EXISTS (
 				           SELECT 1 FROM agent_materializations AS latest
 				            WHERE latest.session_id = schedule.session_id
@@ -19196,7 +19198,7 @@ async function appendAgentSessionEventTx(
 	sessionId: string,
 	event: { type: string; ts: number; causationId?: string; commandId?: string; payload?: unknown },
 ): Promise<AgentSessionEvent> {
-	const payload = await recordConversationEventTx(tx, sessionId, event);
+	event = { ...event, payload: await recordConversationEventTx(tx, sessionId, event) };
 	const result = await tx.execute({
 		sql: `
 			INSERT INTO agent_session_events
@@ -19212,7 +19214,7 @@ async function appendAgentSessionEventTx(
 			event.type,
 			event.causationId ?? null,
 			event.commandId ?? null,
-			payload === undefined ? null : JSON.stringify(payload),
+			event.payload === undefined ? null : JSON.stringify(event.payload),
 			sessionId,
 		],
 	});
@@ -19236,7 +19238,7 @@ async function appendAgentSessionEventTx(
 		type: event.type,
 		causation_id: event.causationId ?? null,
 		command_id: event.commandId ?? null,
-		payload,
+		payload: event.payload,
 	};
 }
 

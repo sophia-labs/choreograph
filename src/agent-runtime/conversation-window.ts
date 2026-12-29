@@ -401,7 +401,8 @@ function exchangesOf(entries: readonly ConversationEntry[], openingCommandId: st
 		again.context.unshift(...exchange.context.filter((entry) => !held.has(entry.entryId)));
 	}
 	return [...byCommand.values()].filter((exchange) => {
-		if (!exchange.said) return false;
+		// She went on from work the room did not give her (a follow-up, a schedule): what she said and did is still hers.
+		if (!exchange.said) return Boolean(exchange.end && (exchange.end.text.trim() || exchange.did.length > 0));
 		// A cut try is told once: by the try that followed it, or by the message being sent again now. One that did
 		// something is kept: what it did stands.
 		if (exchange.did.length > 0) return true;
@@ -410,6 +411,7 @@ function exchangesOf(entries: readonly ConversationEntry[], openingCommandId: st
 	});
 }
 
+const UNASKED = "(No message came from the room here: you went on from other work.)";
 const REMOVED = "(A message was removed here.)";
 const NO_ANSWER = "(You gave no answer here: the turn was cut short.)";
 const CUT_SHORT = "(Your answer was cut short here.)";
@@ -418,8 +420,13 @@ function wordsOf(entry: ConversationEntry): string {
 	return entry.kind === "withdrawn" ? REMOVED : entry.text;
 }
 
+function startOf(exchange: Exchange): number {
+	return (exchange.said ?? (exchange.end as ConversationEntry)).at;
+}
+
 function askedText(exchange: Exchange): string {
-	const said = exchange.said as ConversationEntry;
+	const { said } = exchange;
+	if (!said) return UNASKED;
 	const context: SessionThreadContextMessageV1[] = exchange.context.map((entry) => ({
 		sender: entry.clientId ?? "",
 		eventId: entry.eventId ?? "",
@@ -531,16 +538,13 @@ export function compileConversationWindow(input: CompileWindowInput): CompiledWi
 
 	const turns: OpeningWindowTurn[] = [];
 	const push = (item: Item): void => {
-		const said = item.exchange.said as ConversationEntry;
-		turns.push({ role: "user", text: item.asked, at: said.at });
-		turns.push({ role: "assistant", text: item.answered, at: item.exchange.end?.at ?? said.at });
+		turns.push({ role: "user", text: item.asked, at: startOf(item.exchange) });
+		turns.push({ role: "assistant", text: item.answered, at: item.exchange.end?.at ?? startOf(item.exchange) });
 	};
 	items.slice(0, until).forEach(push);
 	items.slice(shown).forEach((item, index) => {
 		if (index === 0 && notShown.length > 0) {
-			const [first, last] = [notShown[0] as Item, notShown.at(-1) as Item].map((i) =>
-				day((i.exchange.said as ConversationEntry).at),
-			);
+			const [first, last] = [notShown[0] as Item, notShown.at(-1) as Item].map((i) => day(startOf(i.exchange)));
 			const said = notShown.reduce((sum, { exchange }) => sum + 1 + exchange.context.length, 0);
 			const line = `(What was said from ${first} to ${last}, ${said} messages, is not yet remembered. Its words are kept.)`;
 			push({ ...item, asked: `${line}\n\n${item.asked}` });

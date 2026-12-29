@@ -196,7 +196,7 @@ message) is not an end.
 | 409 | `not_driver` | `kind: "prompt"` from someone who is not the driver |
 | 409 | `command_conflict` | see 3.1 |
 | 409 | `budget_exhausted` | the thread's turns are spent (section 6); the stream also gets `budget.exhausted` |
-| 409 | `session_ended` | from the command route (section 4); from this route only for a continuing conversation whose next session the caller may not open (section 6.1), after 30 s |
+| 409 | `session_ended` | from the command route (section 4); from this route only for a continuing conversation whose next session the caller may not open (section 6.1) |
 | 409 | `spend_limit_reached` | a continuing conversation, and only when a daily limit is configured (section 6.1); nothing is recorded |
 | 503 | `conversation_busy` | a continuing conversation whose session must be replaced after a withdrawal still runs a turn; send again |
 | 503 | `conversation_settings_invalid` | a `CHOREOGRAPH_CONVERSATION_*` value is not a positive number |
