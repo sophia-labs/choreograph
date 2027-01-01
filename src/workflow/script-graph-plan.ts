@@ -658,6 +658,8 @@ export async function readGraphPlanSources(
 		let text: string;
 		try {
 			const doc = await graph.readDocument(graphId, source.documentId, { format: "markdown" });
+			// A tool's refusal can come back as a result, its words where the text would be: never a source.
+			if (isRecord(doc.raw) && doc.raw.isError === true) throw new Error(doc.text || "the cell refused the read");
 			text =
 				source.fromBlock || source.toBlock
 					? blockRange(doc.blocks, source)

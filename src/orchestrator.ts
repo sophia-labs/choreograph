@@ -2607,6 +2607,10 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			sendJson(response, 404, { error: "Run not found" });
 			return;
 		}
+		if (header.owner_user_id !== ownerUserId) {
+			sendJson(response, 403, { error: "Forbidden" });
+			return;
+		}
 		sendJson(response, 200, runResults(header, events));
 		return;
 	}
@@ -2624,6 +2628,16 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 		const runId = decodeURIComponent(runViewMatch[1]);
 		const ownerUserId = await requireAuthenticatedOwnerOrToken(request, response, url);
 		if (!ownerUserId) return;
+		// Whose run it is, before anything of it is read: as the run's own page and its events answer.
+		const owned = await ctx.journal.readHeader(runId);
+		if (!owned) {
+			sendJson(response, 404, { error: "Run not found" });
+			return;
+		}
+		if (owned.owner_user_id !== ownerUserId) {
+			sendJson(response, 403, { error: "Forbidden" });
+			return;
+		}
 		const read = async () => {
 			const { header, events } = await ctx.journal.readRun(runId);
 			return header ? runView(header, events) : null;
@@ -2716,9 +2730,13 @@ export async function routeRequest(request: IncomingMessage, response: ServerRes
 			});
 			// Tool calls never reach the telemetry bus: look at the journal once a second too.
 			const tick = setInterval(() => {
-				void ctx.journal.listEventsSince(runId, since + 1).then((events) => {
-					if (events.length && !finished) done();
-				});
+				ctx.journal
+					.listEventsSince(runId, since + 1)
+					.then((events) => {
+						if (events.length && !finished) done();
+					})
+					// A read that fails is tried again a second later; unhandled, it would end the process.
+					.catch((error) => console.warn(`[run-view] ${runId}: the journal was not read: ${String(error)}`));
 			}, 1000);
 			request.on("close", done);
 		});

@@ -189,6 +189,8 @@ export function recorder() {
 		setHeader(name: string, value: string) {
 			headers[name.toLowerCase()] = value;
 		},
+		/** A route that waits sets its own limit; nothing here ever times out. */
+		setTimeout(_timeoutMs: number) {},
 		end(value?: string) {
 			body = value ?? "";
 		},

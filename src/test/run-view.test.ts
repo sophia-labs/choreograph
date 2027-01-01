@@ -169,6 +169,12 @@ describe("the run view (2026-12-16)", () => {
 		assert.equal(view.totals.wallMs, 1500);
 	});
 
+	it("a step whose sittings were still queued when the run was stopped was not run, not done", () => {
+		const queuedOnly = midRun().slice(0, 3);
+		assert.equal(runView(header("running"), queuedOnly, { now: 2000 }).steps[0]?.state, "running");
+		assert.equal(runView(header("stopped", 2500), queuedOnly).steps[0]?.state, "not run");
+	});
+
 	it("sends only the steps that changed", () => {
 		const before = runView(header("running"), midRun(), { now: 2000 });
 		const events = midRun();

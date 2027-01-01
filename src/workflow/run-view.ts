@@ -414,8 +414,9 @@ function viewStep(step: StepAcc, runEnded: boolean, latestItems: number): RunVie
 
 function stepState(c: SittingCounts, runEnded: boolean): StepState {
 	if (c.running > 0 || (c.queued > 0 && !runEnded)) return "running";
-	if (c.done + c.failed + c.queued === 0) return runEnded ? "not run" : "waiting";
-	if (c.failed > 0 && c.done === 0) return "failed";
+	// A sitting still queued when its run ended never began: its step is not done.
+	if (c.done + c.failed === 0) return runEnded ? "not run" : "waiting";
+	if (c.done === 0) return "failed";
 	return "done";
 }
 

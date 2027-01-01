@@ -7883,8 +7883,9 @@ function resolveTrustedInferenceModel(active: ActiveSandbox, asserted: unknown):
 	if (!new Set(["openai-completions", "anthropic-messages"]).has(assertedApi)) {
 		throw new Error(`Sandbox requested unsupported inference API: ${assertedApi}`);
 	}
+	// A body that asserts another API for OpenRouter is refused, not corrected (exam 1, finding 6).
+	assertOpenRouterRoutingCarried(candidateProvider, assertedApi);
 	const api = provider.api;
-	assertOpenRouterRoutingCarried(candidateProvider, api);
 	const input = Array.isArray(candidate.input)
 		? candidate.input.filter((entry): entry is "text" | "image" => entry === "text" || entry === "image")
 		: ["text" as const];

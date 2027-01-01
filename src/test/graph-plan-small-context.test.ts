@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { validateResolvedAgentRuntimeBinding } from "../agent-runtime/profile.js";
+import type { HostedMnemosyneProxy } from "../mnemosyne.js";
 import { withLlamaReasoningBudget } from "../openrouter.js";
 import {
 	compileGraphPlan,
@@ -18,6 +19,7 @@ import {
 	graphPlanDigest,
 	triplesFromSparqlResult,
 } from "../workflow/graph-plan.js";
+import { makeHostedGraphWriter } from "../workflow/graph-writer.js";
 import {
 	buildGraphPlanInputs,
 	GRAPH_PLAN_LOCAL_REASONING_TOKENS,
@@ -153,5 +155,14 @@ describe("graph-plan-v1: small contexts", () => {
 		assert.equal(texts.get("urn:s#range"), "two\n\nthree");
 		assert.equal(texts.has("urn:s#gone"), false);
 		assert.equal(texts.has("urn:s#big"), false);
+	});
+
+	it("a refusal the cell answers as a result is not given to a step as its source", async () => {
+		// The writer over a cell that answers as MCP tools may: an error result whose text says why.
+		const proxy = {
+			callTool: async () => ({ isError: true, content: [{ type: "text", text: "document 'chapter-1' not found" }] }),
+		} as unknown as HostedMnemosyneProxy;
+		const texts = await readGraphPlanSources(makeHostedGraphWriter(proxy), "g", PLAN);
+		assert.equal(texts.size, 0);
 	});
 });
