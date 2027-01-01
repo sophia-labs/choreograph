@@ -1,0 +1,290 @@
+{
+ "header": {
+  "run_id": "wfr-mxqp63vd-nac9fs",
+  "workflow_name": "graph-plan-v1",
+  "status": "completed",
+  "started_at": 1797459823129,
+  "ended_at": 1797459853536
+ },
+ "events": [
+  {
+   "seq": 0,
+   "ts": 1797459823129,
+   "type": "run_started",
+   "sandbox_id": null,
+   "label": null,
+   "phase_index": null,
+   "payload": {
+    "workflowName": "graph-plan-v1",
+    "recordsLane": {
+     "epoch": null
+    }
+   }
+  },
+  {
+   "seq": 1,
+   "ts": 1797459823145,
+   "type": "phase_entered",
+   "sandbox_id": null,
+   "label": "Read",
+   "phase_index": 1,
+   "payload": {
+    "phaseIndex": 1,
+    "phaseTitle": "Read"
+   }
+  },
+  {
+   "seq": 2,
+   "ts": 1797459823153,
+   "type": "node_queued",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "model": "qwen3.8-27b",
+    "agentId": "agent-b6d9175c4e9420a0",
+    "nodeKey": "1:the-reader"
+   }
+  },
+  {
+   "seq": 3,
+   "ts": 1797459823171,
+   "type": "node_started",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": null
+  },
+  {
+   "seq": 4,
+   "ts": 1797459830733,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "read_document",
+    "args": {
+     "documentId": "note-1"
+    }
+   }
+  },
+  {
+   "seq": 5,
+   "ts": 1797459830733,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "recall",
+    "args": {}
+   }
+  },
+  {
+   "seq": 6,
+   "ts": 1797459830737,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "recall",
+    "isError": false
+   }
+  },
+  {
+   "seq": 7,
+   "ts": 1797459830737,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "read_document",
+    "isError": false
+   }
+  },
+  {
+   "seq": 8,
+   "ts": 1797459839974,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "args": {
+     "kind": "observation"
+    }
+   }
+  },
+  {
+   "seq": 9,
+   "ts": 1797459839976,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "isError": true
+   }
+  },
+  {
+   "seq": 10,
+   "ts": 1797459843715,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "args": {
+     "kind": "fact"
+    }
+   }
+  },
+  {
+   "seq": 11,
+   "ts": 1797459843717,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "isError": true
+   }
+  },
+  {
+   "seq": 12,
+   "ts": 1797459847066,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "args": {
+     "kind": "note"
+    }
+   }
+  },
+  {
+   "seq": 13,
+   "ts": 1797459847068,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "isError": true
+   }
+  },
+  {
+   "seq": 14,
+   "ts": 1797459850107,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "args": {}
+   }
+  },
+  {
+   "seq": 15,
+   "ts": 1797459850119,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "remember",
+    "isError": false
+   }
+  },
+  {
+   "seq": 16,
+   "ts": 1797459853520,
+   "type": "tool_call",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "submit",
+    "args": {}
+   }
+  },
+  {
+   "seq": 17,
+   "ts": 1797459853520,
+   "type": "tool_result",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "gate": "submit",
+    "isError": false
+   }
+  },
+  {
+   "seq": 18,
+   "ts": 1797459853529,
+   "type": "node_done",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "state": "done",
+    "status": "terminated",
+    "turns": 6,
+    "tokens": 48711,
+    "tool_calls": 7,
+    "output": "{\n  \"items\": [\n    {\n      \"text\": \"The X2D printer jammed twice on PETG this week.\"\n    },\n    {\n      \"text\": \"Switching to the 0.6 mm nozzle stopped the jams.\"\n    },\n    {\n      \"text\": \"The warehouse humidity sensor read 71% on Tuesday, above the 60% limit for filament storage.\"\n    },\n    {\n      \"text\": \"Two more dry boxes were ordered from the usual supplier.\"\n    }\n  ]\n}",
+    "structured_output": {
+     "items": [
+      {
+       "text": "The X2D printer jammed twice on PETG this week."
+      },
+      {
+       "text": "Switching to the 0.6 mm nozzle stopped the jams."
+      },
+      {
+       "text": "The warehouse humidity sensor read 71% on Tuesday, above the 60% limit for filament storage."
+      },
+      {
+       "text": "Two more dry boxes were ordered from the usual supplier."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "seq": 19,
+   "ts": 1797459853529,
+   "type": "token_usage",
+   "sandbox_id": "07746c31-ba7e-47b6-88fb-b2a727761a24",
+   "label": "the Reader",
+   "phase_index": 1,
+   "payload": {
+    "tokens": 48711,
+    "turns": 6
+   }
+  },
+  {
+   "seq": 20,
+   "ts": 1797459853541,
+   "type": "run_done",
+   "sandbox_id": null,
+   "label": null,
+   "phase_index": null,
+   "payload": {
+    "status": "completed"
+   }
+  }
+ ]
+}

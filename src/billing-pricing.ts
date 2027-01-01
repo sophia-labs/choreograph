@@ -17,6 +17,8 @@
  * The one ambient input is the fee, read from the environment when the caller does not pass one.
  */
 
+import { isLocalProvider } from "./provider-registry.js";
+
 // ─── Rate shapes (µUSD per 1M tokens) ──────────────────────────────────────
 
 export interface Rate {
@@ -278,7 +280,7 @@ export function computeCost(
 	// DEFAULT_PRICING would fabricate a paid Sonnet-rate charge. Token testimony
 	// and the independent runtime token ceiling remain intact.
 	const normalizedProvider = provider.trim().toLowerCase();
-	if (normalizedProvider === "lmstudio" || model.startsWith("mock:")) {
+	if (isLocalProvider(normalizedProvider) || model.startsWith("mock:")) {
 		return {
 			modelPriced: accountingModel,
 			pricedDefault: false,

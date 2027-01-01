@@ -8,6 +8,7 @@ describe("host provider default", () => {
 		assert.equal(resolveAgentLlmProvider({ AGENT_LLM_PROVIDER: "deepseek" }), "deepseek");
 		assert.equal(resolveAgentLlmProvider({ AGENT_LLM_PROVIDER: "lmstudio" }), "lmstudio");
 		assert.equal(resolveAgentLlmProvider({ AGENT_LLM_PROVIDER: "anthropic" }), "anthropic");
+		assert.equal(resolveAgentLlmProvider({ AGENT_LLM_PROVIDER: "llamacpp" }), "llamacpp");
 		assert.equal(resolveAgentLlmProvider({ AGENT_LLM_PROVIDER: "unknown" }), "openrouter");
 	});
 });

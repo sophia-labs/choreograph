@@ -26,6 +26,11 @@ export interface AgentRuntimeConstraintsV2 {
 	readonly maxPromptTokensPerCall?: number;
 	/** Completion reservation ceiling for one inference call. */
 	readonly maxCompletionTokensPerCall?: number;
+	/**
+	 * How much a model may think before it answers, per inference call (2026-12-16): 0 turns its reasoning off, a
+	 * number closes it at that many tokens, absent leaves it to the model. Applied where the provider can (llama.cpp).
+	 */
+	readonly maxReasoningTokensPerCall?: number;
 	/** Maximum capability result carried inline into the private Python kernel. */
 	readonly maxInlineToolResultBytes?: number;
 	readonly maxCostUsdMicros: number;
@@ -76,6 +81,7 @@ const CONSTRAINT_KEYS = [
 	"maxTokens",
 	"maxPromptTokensPerCall",
 	"maxCompletionTokensPerCall",
+	"maxReasoningTokensPerCall",
 	"maxInlineToolResultBytes",
 	"maxCostUsdMicros",
 	"maxChildren",
@@ -386,6 +392,18 @@ function attenuateConstraints(
 		}
 		(next as MutableConstraints)[key] = value;
 	}
+	if (attenuation.maxReasoningTokensPerCall !== undefined) {
+		// Less thinking narrows a profile; absent in the base means unbounded, so any number narrows it.
+		const value = nonNegativeInteger(attenuation.maxReasoningTokensPerCall, `${label}.maxReasoningTokensPerCall`);
+		const maximum = base.maxReasoningTokensPerCall;
+		if (maximum !== undefined && value > maximum) {
+			throw fault(`${label}.maxReasoningTokensPerCall would widen the resolved profile`, {
+				requested: value,
+				maximum,
+			});
+		}
+		(next as MutableConstraints).maxReasoningTokensPerCall = value;
+	}
 	for (const key of OPTIONAL_NUMERIC_CONSTRAINT_KEYS) {
 		const raw = attenuation[key];
 		if (raw === undefined) continue;
@@ -430,6 +448,9 @@ function validateConstraints(
 	}
 	for (const key of OPTIONAL_NUMERIC_CONSTRAINT_KEYS) {
 		if (value[key] !== undefined) positiveInteger(value[key], `${label}.constraints.${key}`);
+	}
+	if (value.maxReasoningTokensPerCall !== undefined) {
+		nonNegativeInteger(value.maxReasoningTokensPerCall, `${label}.constraints.maxReasoningTokensPerCall`);
 	}
 	for (const key of BOOLEAN_CONSTRAINT_KEYS) {
 		if (typeof value[key] !== "boolean") throw fault(`${label}.constraints.${key} must be boolean`);

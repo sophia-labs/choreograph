@@ -27,7 +27,8 @@
  * FAIL-OPEN: an unreadable ledger never blocks chat (availability over billing precision; the
  * immutable usage rows still reconcile). It is recorded (`fail_open`) and logged as a countable line.
  *
- * Who is never gated: own-key (BYOK) OpenRouter funding, `lmstudio` (the person runs their own model) and
+ * Who is never gated: own-key (BYOK) OpenRouter funding, local providers (`lmstudio`, `llamacpp`: the person runs
+ * their own model) and
  * host-internal `mock:` models. Humans get no exemption otherwise.
  *
  * The floor: the old dead gate compared the balance to -$0.50 while the debit guard stopped a balance
@@ -40,6 +41,7 @@ import { computeCost, FREE_TIER_BALANCE_MICRO_USD, MIN_ALLOWED_BALANCE_MICRO_USD
 import { MIN_VIABLE_CALL, priceInferenceCall, type RateCardV1 } from "./billing-rate-card.js";
 import type { BillingStore, GateCounterDelta, GateDoor, GateEventInput } from "./billing-store.js";
 import { type CreditProbe, isCreditExhaustedFault, MIN_VIABLE_OUTPUT_TOKENS } from "./credit-clamp.js";
+import { isLocalProvider } from "./provider-registry.js";
 
 export type BillingGateMode = "observe" | "enforce";
 
@@ -381,7 +383,7 @@ export class CreditAdmission {
 	/** Own-key, local and host-internal mock inference are not credit surfaces. */
 	isBypassed(voice: AdmissionVoice, fundingSource?: "platform" | "user"): boolean {
 		if (fundingSource === "user" && voice.provider === "openrouter") return true;
-		return voice.provider === "lmstudio" || voice.model.startsWith("mock:");
+		return isLocalProvider(voice.provider) || voice.model.startsWith("mock:");
 	}
 
 	// ── Door A ────────────────────────────────────────────────────────────
